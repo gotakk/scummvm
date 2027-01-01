@@ -22,6 +22,7 @@
 #ifndef DIRECTOR_DIRECTOR_H
 #define DIRECTOR_DIRECTOR_H
 
+#include "common/bitarray.h"
 #include "common/hash-ptr.h"
 #include "common/gui_options.h"
 
@@ -61,6 +62,7 @@ class Lingo;
 class LingoProfiler;
 class Movie;
 class Window;
+class WindowVW;
 struct Picture;
 class Score;
 class Channel;
@@ -95,6 +97,7 @@ enum {
 	kDebugPauseOnLoad,
 	kDebugSaving,
 	kDebugPaths,
+	kDebugOpenGL,
 };
 
 enum {
@@ -155,6 +158,24 @@ struct PatternTile {
 
 const int SCALE_THRESHOLD = 0x100;
 
+// The inks lighten and darken, for one component
+byte tintColor(InkType ink, int src, int foreColor, int backColor);
+
+// The palette indexes for colors with 5 bits per component. Boxes around the colors
+// of the palette grow in turn until they meet others, so it is not always the
+// nearest color.
+class InverseTable {
+public:
+	const byte *update(const byte *palette, int size, bool isQuickDraw = false);	// Palettes have up to 256 colors
+
+private:
+	void fillQuickDraw();
+
+	byte _table[1 << 15];
+	byte _palette[256 * 3];
+	int _size = 0;
+};
+
 class DirectorEngine : public ::Engine {
 public:
 	DirectorEngine(OSystem *syst, const DirectorGameDescription *gameDesc);
@@ -181,17 +202,22 @@ public:
 	Lingo *getLingo() const { return _lingo; }
 	Window *getStage() const { return _stage; }
 	Window *getCurrentWindow() const { return _currentWindow; }
+	Window *getFrontWindow() const;
+	WindowVW *getWindowVW();
 	Window *getOrCreateWindow(Common::String &name);
 	void forgetWindow(Window *window);
 	bool isWindowRegistered(Window *window) const;
 	void setCurrentWindow(Window *window);
 	Window *getCursorWindow() const { return _cursorWindow; }
 	void setCursorWindow(Window *window) { _cursorWindow = window; }
+	bool _isCursorHidden = false;
+	bool _isCursorObscured = false;	// By typing, until the mouse moves
 	Movie *getCurrentMovie() const;
 	void setCurrentMovie(Movie *movie);
 	Common::SharedPtr<Archive> getMainArchive() const { return _mainArchive; }
 	void setMainArchive(Common::SharedPtr<Archive> archive) { _mainArchive = archive; }
 	Common::String getCurrentPath() const;
+	Common::String getRootPrefix() const;	// What scripts see as the folder of the game
 	Common::String getCurrentAbsolutePath();
 	Common::Path getStartupPath() const;
 
@@ -199,6 +225,7 @@ public:
 	bool hasFeature(EngineFeature f) const override;
 
 	void addPalette(CastMemberID &id, const byte *palette, int length);
+	void setMac16Palette(const byte *palette);
 	bool setPalette(const CastMemberID &id);
 	void setPalette(const byte *palette, uint16 count);
 	void shiftPalette(int startIndex, int endIndex, bool reverse);
@@ -220,11 +247,15 @@ public:
 	Picture *getTile(int num);
 	const Common::Rect &getTileRect(int num);
 	uint32 transformColor(uint32 color);
+	int getColorIndex(uint32 color);	// The reverse of transformColor()
+	int findColorIndex(byte r, byte g, byte b) const;	// The nearest color, as Lingo tells it
 	Graphics::MacPatterns &getPatterns();
 	void setCursor(DirectorCursor type);
 	void draw();
 
 	Graphics::Primitives *getInkPrimitives();
+	const byte *getInverseTable();	// For the current palette
+	bool hasQuickDrawInks() const;	// Do the inks calculate like QuickDraw?
 	uint32 getColorBlack();
 	uint32 getColorWhite();
 
@@ -247,6 +278,7 @@ public:
 
 	// events.cpp
 	bool pollEvent(Common::Event &event);
+	bool flushInputEvents();
 	bool processSysEvents(bool captureClick = false, bool skipWindowManager = false);
 	void processEventQUIT();
 	int getMacTicks();
@@ -263,9 +295,9 @@ public:
 	RandomState _rnd;
 	Graphics::MacWindowManager *_wm;
 	Graphics::PixelFormat _pixelformat;
+	InverseTable _imageInverseTable;	// The last one of an image
 
 	uint32 _debugDraw = 0;
-	int _defaultVolume = 255;
 
 public:
 	int _colorDepth;
@@ -305,14 +337,19 @@ public:
 
 	// used for quirks
 	byte _fpsLimit;
+	void (*_deskAccessory)() = nullptr;	// Opened, but runs after the next frame
 	TimeDate _forceDate;
 	uint32 _loadSlowdownFactor;
 	uint32 _loadSlowdownCooldownTime;
 	int _fileIOType;
 	bool _vfwPaletteHack;
 
-	uint16 _key;
+	uint16 _key; // Of the key event which was handled last
 	int _keyCode;
+	uint16 _pressedKey; // Of the last key pressed, its event may still wait
+	int _pressedKeyCode;
+	Common::KeyCode _heldKey; // Nothing if it is released again
+	Common::HashMap<int, bool> _pressedKeys; // By Common::KeyCode, also modifiers
 	byte _keyFlags;
 
 	LingoProfiler *_lingoProfiler = nullptr;
@@ -321,11 +358,13 @@ private:
 	byte _currentPalette[768];
 	uint16 _currentPaletteLength;
 	bool _gammaCorrection;
+	bool _grayscale;	// A monitor without colors, for the versions before D2
 	Lingo *_lingo;
 	uint16 _version;
 
 	Window *_stage;
 	Common::Array<Window *> _windowList;
+	WindowVW *_windowVW = nullptr;
 	Common::Array<Window *> _windowsToForget;
 	Window *_currentWindow;
 	Window *_cursorWindow;
@@ -336,10 +375,12 @@ private:
 
 	Common::HashMap<CastMemberID, PaletteV4> _loadedPalettes;
 	Common::HashMap<CastMemberID, PaletteV4> _loaded16Palettes;
+	byte _customMac16Palette[16 * 3];
 	PaletteV4 _loaded4Palette;
 
 	Graphics::ManagedSurface *_surface;
 	Graphics::Primitives *_primitives;
+	InverseTable _inverseTable;
 
 	StartOptions _options;
 
@@ -370,18 +411,27 @@ struct DirectorPlotData {
 
 	SpriteType sprite = kInactiveSprite;
 	bool oneBitImage = false;
+	bool inkLimitations = false;	// of movies up to Director 6
 	InkType ink = kInkTypeCopy;
 	uint32 colorWhite;
 	uint32 colorBlack;
 	int alpha = 0;
+	bool isMaskAlpha = false;	// The mask is the alpha channel of the bitmap
 
 	uint32 backColor;
 	uint32 foreColor;
 	bool applyColor = false;
+	bool isMaskColored = false;
+	const byte *inverseTable = nullptr;	// Set by findColor()
+	bool hasTint = false;	// The components below are set, by drawPoint()
+	byte tintFore[3], tintBack[3];
+	Common::BitArray *drawnPixels = nullptr;	// Of a shape, inside destRect
 
 	// graphics.cpp
+	uint32 findColor(byte r, byte g, byte b);
 	void setApplyColor();
 	uint32 preprocessColor(uint32 src);
+	uint32 mixColors(uint32 old, uint32 color, const byte *levels);
 	void inkBlitShape(Common::Rect &srcRect);
 	void inkBlitSurface(Common::Rect &srcRect, const Graphics::Surface *mask);
 
@@ -391,12 +441,13 @@ struct DirectorPlotData {
 	}
 
 	DirectorPlotData(const DirectorPlotData &old) : d(old.d), sprite(old.sprite),
-	                                                ink(old.ink), alpha(old.alpha),
+	                                                ink(old.ink), alpha(old.alpha), isMaskAlpha(old.isMaskAlpha),
 	                                                backColor(old.backColor), foreColor(old.foreColor),
 	                                                srf(old.srf), dst(old.dst),
 	                                                destRect(old.destRect), srcPoint(old.srcPoint),
 	                                                colorWhite(old.colorWhite), colorBlack(old.colorBlack),
-	                                                applyColor(old.applyColor) {
+	                                                applyColor(old.applyColor),
+	                                                oneBitImage(old.oneBitImage), inkLimitations(old.inkLimitations) {
 		if (old.ms) {
 			ms = new MacShape(*old.ms);
 		} else {
@@ -411,6 +462,10 @@ struct DirectorPlotData {
 			delete ms;
 	}
 };
+
+// The first pixel of a row of an oval drawn by QuickDraw, or the width if the row is empty
+int getMacOvalStart(int width, int height, int y);
+bool getMacLineSpan(Common::Point from, Common::Point to, int penWidth, int penHeight, int y, int &left, int &right);
 
 extern DirectorEngine *g_director;
 extern Debugger *g_debugger;

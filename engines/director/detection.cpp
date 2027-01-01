@@ -96,6 +96,7 @@ static const DebugChannelDef debugFlagList[] = {
 	{Director::kDebugPauseOnLoad, "pauseonload", "Pause every movie right after loading"},
 	{Director::kDebugSaving, "saving", "Show Debug output while saving movies"},
 	{Director::kDebugPaths, "paths", "Show path resolving"},
+	{Director::kDebugOpenGL, "opengl", "Draw 3D with OpenGL, in the graphics mode OpenGL"},
 	DEBUG_CHANNEL_END
 };
 
@@ -314,6 +315,10 @@ ADDetectedGame DirectorMetaEngineDetection::fallbackDetect(const FileMap &allFil
 				warning("Director fallback detection file name: %s", fileDescription.c_str());
 				warning("Director fallback detection version: v%d.%d.%dr%d", versionInfo->fileVersion[0], versionInfo->fileVersion[1], versionInfo->fileVersion[2], versionInfo->fileVersion[3]);
 
+				// The tag stayed the same after D8, but these have the version of Director
+				if (desc->version == 800 && internalName == "Projector" && versionInfo->fileVersion[0] >= 8 && versionInfo->fileVersion[0] <= 12)
+					desc->version = versionInfo->fileVersion[0] * 100 + (versionInfo->fileVersion[1] >= 5 ? 50 : 0);
+
 				if (!_fallback_blacklisted_names.contains(fileDescription)) {
 					if (extraInfo != nullptr) {
 						*extraInfo = new ADDetectedGameExtraInfo;
@@ -387,15 +392,29 @@ ADDetectedGame DirectorMetaEngineDetection::fallbackDetect(const FileMap &allFil
 					case MKTAG('V', 'W', 'Z', 'P'):	// VideoWorks + Director Overview ("Zorro")
 						desc->version = 20;
 						break;
+					case MKTAG('V', 'W', 'O', 'V'):	// Overview, a slide list
+						desc->version = info.creator == MKTAG('M', 'M', 'D', 'R') ? 100 : 20;
+						break;
+					case MKTAG('V', 'W', 'C', '0'):	// Compiled by the accelerator
+						desc->version = 100;
+						break;
 					case MKTAG('V', 'W', 'P', 'R'):	// "VideoWorks Pro" = Director 1.0 / 2.0
 						desc->version = 100;
 						break;
 					case MKTAG('V', 'W', 'M', 'D'):	// Director 3.0
 						desc->version = 300;
 						break;
-					default:
-						warning("Director fallback detection: Start movie has unrecognized Finder type %s, cannot determine version", tag2str(info.type));
+					default: {
+						// Since Director 4 the movie is in the data fork, and its VWCF
+						// tells the actual version, see below
+						f.seek(128);
+						const uint32 dataTag = f.readUint32BE();
+						if (dataTag == MKTAG('R', 'I', 'F', 'X') || dataTag == MKTAG('X', 'F', 'I', 'R'))
+							desc->version = 400;
+						else
+							warning("Director fallback detection: Start movie has unrecognized Finder type %s, cannot determine version", tag2str(info.type));
 						break;
+					}
 					}
 
 					warning("Director fallback detection: Start movie Finder info type %s, version guessed as %d", tag2str(info.type), desc->version);
@@ -443,6 +462,9 @@ DetectedGame DirectorMetaEngineDetection::toDetectedGame(const ADDetectedGame &a
 		game.appendGUIOptions(Common::getGameGUIOptionsDescription(GAMEOPTION_GAMMA_CORRECTION));
 	if (!(desc->desc.flags & Director::GF_TRUECOLOR))
 		game.appendGUIOptions(Common::getGameGUIOptionsDescription(GAMEOPTION_TRUE_COLOR));
+
+	if (desc->version < 200 && desc->desc.platform == Common::kPlatformMacintosh)
+		game.appendGUIOptions(Common::getGameGUIOptionsDescription(GUIO2(GUIO_RENDERMACINTOSH, GUIO_RENDERMACINTOSHBW)));
 
 	return game;
 }

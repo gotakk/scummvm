@@ -24,40 +24,56 @@
 namespace Hollywood {
 namespace Runaway2 {
 
+class Scene3110 final : public RunawayScene {
+public:
+	bool loadMap(RunawayEngine &vm) const override;
+	void enter(RunawayEngine &vm, uint entry) const override;
+	void onFlagChange(RunawayEngine &vm, Flag id) const override;
+	void draw(RunawayEngine &vm) const override;
+	void animationCues(RunawayEngine &vm, uint first, uint last) const override;
+	int actorHeight(const RunawayEngine &vm, Common::Point p) const override;
+	bool canWalkInRoom(const RunawayEngine &vm) const override;
+	Common::U32String hotspotName(const RunawayEngine &vm, byte id) const override;
+	bool canSkipExit(const RunawayEngine &vm, byte id) const override { return id == 2 || id == 3; }
+	const char *actionCaption(const RunawayEngine &vm, byte id, bool use) const override;
+	const char *itemCaption(const RunawayEngine &vm, byte id) const override;
+	bool performAction(RunawayEngine &vm, uint action) const override;
+};
+
 namespace {
 
 const Hotspot kHotspots[] = {
 	{nullptr, {}, {}, 0, 0, 0, 0, 0, 0, nullptr},
-	{"BACK SIDE OF PANEL", {1068, 403}, {1050, 300}, 301, 302, 1, 1, 1, 4, nullptr},
-	{"END OF THE BEACH", {0, 650}, {210, 535}, 303, 304, 0, 3, 4, 4, nullptr},
-	{"BEACH", {1220, 400}, {1068, 403}, 305, 306, 0, 3, 4, 4, nullptr},
-	{"PANEL", {0, 0}, {800, 190}, 307, 308, 0, 0, 1, 2, nullptr},
-	{"DUMMY WITH CAMERA", {0, 0}, {308, 456}, 309, 310, 0, 0, 1, 2, nullptr},
-	{"PLATFORM", {1092, 420}, {580, 320}, 311, 312, -1, 0, 1, 2, "USE #"},
-	{"COIN SLOT", {0, 0}, {0, 0}, 332, 333, -1, -1, 1, 2, "USE #"},
-	{"PHOTO HOLDER", {0, 0}, {0, 0}, 334, 335, -1, -1, 1, 2, nullptr},
+	{"BACK SIDE OF PANEL", {1068, 403}, {1050, 300}, 301, 302, 1, 1, 1, 4, "GO BEHIND THE PHOTO STAND"},
+	{"END OF THE BEACH", {0, 650}, {210, 535}, 303, 304, 0, 3, 4, 4, "GO TOWARDS THE END OF THE BEACH"},
+	{"BEACH", {1220, 400}, {1068, 403}, 305, 306, 0, 3, 4, 4, "GO TOWARDS THE BEACH"},
+	{"PANEL", {0, 0}, {800, 190}, 307, 308, 0, 0, 1, 2, "PUSH PANEL"},
+	{"DUMMY WITH CAMERA", {0, 0}, {308, 456}, 309, 310, 0, 0, 1, 2, "TAKE CAMERA FROM DUMMY"},
+	{"PLATFORM", {1092, 420}, {580, 320}, 311, 312, -1, 0, 1, 2, "MOVE PLATFORM"},
+	{"COIN SLOT", {0, 0}, {0, 0}, 332, 333, -1, -1, 1, 2, "PUT A FINGER IN THE SLOT"},
+	{"PHOTO HOLDER", {0, 0}, {0, 0}, 334, 335, -1, -1, 1, 2, "PUT YOUR HAND INSIDE THE MACHINE"},
 	{"INSTRUCTIONS", {0, 0}, {0, 0}, 336, 337, -1, -1, 1, 2, nullptr},
 	{"LEAVE", {}, {}, 340, 340, -1, -1, 4, 4, "#"}
 };
 
 const ItemAction kItems[] = {
-	{kLittleDemon, 4, 315, nullptr},
+	{kLittleDemon, 4, 315, "TAKE A PICTURE OF # SURFING WITH THE HEADLESS GIRL"},
 	{kPhotoToken, 4, 316, nullptr},
-	{kAolani, 4, 317, nullptr},
+	{kAolani, 4, 317, "TAKE A PICTURE OF AOLANI"},
 	{kToolBox, 4, 318, nullptr},
-	{kChalk, 4, 319, nullptr},
-	{kTalc, 4, 320, nullptr},
-	{kSteelCable, 5, 322, nullptr},
-	{kRope, 5, 324, nullptr},
-	{kToolBox, 5, 325, nullptr},
-	{kLittleDemon, 6, 326, nullptr},
+	{kChalk, 4, 319, "WRITE ON THE PANEL"},
+	{kTalc, 4, 320, "FILL THE PANEL WITH TALCUM POWDER"},
+	{kSteelCable, 5, 322, "HOOK # UP TO @"},
+	{kRope, 5, 324, "TIE @ USING THE #"},
+	{kToolBox, 5, 325, "FIX @"},
+	{kLittleDemon, 6, 326, "USE LITTLE DEMON WITH THE PLATFORM"},
 	{kMetalDetector, 6, 327, nullptr},
-	{kSteelCable, 6, 328, nullptr},
-	{kPhotoToken, 6, 329, nullptr},
+	{kSteelCable, 6, 328, "HOOK THE STEEL CABLE TO THE PLATFORM"},
+	{kPhotoToken, 6, 329, "LEAVE THE TOKEN WHERE IT IS"},
 	{kBogusLeg, 6, 314, nullptr},
-	{kToolBox, 6, 331, nullptr},
-	{kSteelCable, 7, 339, nullptr},
-	{kPhotoToken, 7, 338, nullptr},
+	{kToolBox, 6, 331, "FIX THE PLATFORM"},
+	{kSteelCable, 7, 339, "USE THE HOOK WITH THE SLOT"},
+	{kPhotoToken, 7, 338, "PUT THE TOKEN INTO THE SLOT"},
 	{kBeerBottle, 6, 330, nullptr}
 };
 
@@ -170,7 +186,148 @@ void takePicture(RunawayEngine &vm) {
 	vm.receive(kSouvenir, 39, 12);
 }
 
-bool performAction(RunawayEngine &vm, uint action) {
+} // End of anonymous namespace
+
+static const SceneGraphic kGraphics[] = {
+	{4, RoomGraphic::kAnimation}, {6, RoomGraphic::kAnimation}, {8, RoomGraphic::kAnimation},
+	{10, RoomGraphic::kPatch}, {14, RoomGraphic::kPatch}, {15, RoomGraphic::kAnimation},
+	{17, RoomGraphic::kAnimation}, {19, RoomGraphic::kAnimation}, {21, RoomGraphic::kAnimation},
+	{23, RoomGraphic::kAnimation}, {25, RoomGraphic::kAnimation}, {27, RoomGraphic::kAnimation},
+	{29, RoomGraphic::kAnimation}, {31, RoomGraphic::kAnimation}, {33, RoomGraphic::kAnimation}
+};
+
+static const Scene3110 kPhotoStandScene;
+
+const Room kScene3110 = {
+	kPhotoStand, 1224, 700, 35, {100, 0, 100, 0},
+	kHotspots, ARRAYSIZE(kHotspots), kItems, ARRAYSIZE(kItems), kResponses, ARRAYSIZE(kResponses),
+	nullptr, 0,
+	kGraphics, ARRAYSIZE(kGraphics), 101, 60, kPhotoStandScene
+};
+
+bool Scene3110::loadMap(RunawayEngine &vm) const {
+	if (vm.flag(kBehindPanel))
+		return vm.loadWalkMap(vm._archive, 12, false);
+	return RunawayScene::loadMap(vm);
+}
+
+void Scene3110::enter(RunawayEngine &vm, uint entry) const {
+	if (entry == 3111) {
+		vm._position = Common::Point(0, 650);
+		vm._facing = 3;
+		vm.approach(225, 545, 1);
+	} else {
+		vm._position = Common::Point(1220, 400);
+		vm._facing = 5;
+		vm.approach(920, 490, 5);
+	}
+	if (!vm.flag(kVisitedStand)) {
+		vm.say(0);
+		vm.setFlag(kVisitedStand);
+	}
+}
+
+void Scene3110::onFlagChange(RunawayEngine &vm, Flag id) const {
+	if (id == kBehindPanel && !loadMap(vm))
+		vm._error = Common::Error(Common::kReadingFailed, "Cannot load the Runaway 2 photo stand");
+}
+
+void Scene3110::draw(RunawayEngine &vm) const {
+	const uint bank = vm._animation ? vm._animation : vm._heldAnimation;
+	const uint frame = vm._animation ? vm._animationFrame : vm._heldFrame;
+	if (bank == 21 || bank == 8) {
+		// The dummy raises its camera as Brian poses and lowers it after the shutter.
+		vm.drawGraphic(21, bank == 21 ? frame : 15);
+		vm.drawGraphic(8, bank == 21 ? MIN<uint>(10, frame) : frame);
+		return;
+	}
+	if (vm.flag(kBehindPanel) && bank != 19) {
+		vm.drawGraphic(10);
+		if (vm.breakers() & kPhotoPower) {
+			vm.drawGraphic(14);
+			const uint light = (vm._roomTime / 100) % 18;
+			vm.drawGraphic(17, light > 9 ? 18 - light : light);
+		} else {
+			vm.drawGraphic(17);
+		}
+		vm.drawGraphic(15, bank == 23 && frame >= 11 && frame <= 32 ? 9 : 0);
+		if (bank == 23)
+			vm.drawGraphic(23, frame);
+	} else if (bank == 25 || bank == 31) {
+		// Brian holds his pose while Little Demon moves independently.
+		const uint hold = bank == 25 ? 28 : 35;
+		const uint end = bank == 25 ? 100 : 82;
+		vm.drawGraphic(bank + 2, frame);
+		vm.drawGraphic(bank, frame > hold && frame < end ? hold : frame);
+	} else if (bank) {
+		vm.drawGraphic(bank, frame);
+	} else {
+		vm.drawBrian();
+	}
+	vm.drawGraphic(8);
+}
+
+void Scene3110::animationCues(RunawayEngine &vm, uint first, uint last) const {
+	static const FootstepCue steps[] = {
+		{4, 4, 1068, 403, {8, 17}},
+		{6, 4, 1068, 403, {6, 13}},
+		{6, 1, 1068, 403, {20, 26}},
+		{19, 4, 1068, 403, {2, 7, 11, 17, 23}}
+	};
+	vm.playFootstepCues(steps, ARRAYSIZE(steps), first, last);
+
+	static const AnimationCue cues[] = {
+		{23, 10, 200, 1}, {23, 34, 202, 1},
+		{23, 74, 207, 1}, {23, 142, 203, 1},
+		{25, 18, 82, 1}, {25, 110, 83, 1},
+		{29, 38, 213, 1}, {31, 11, 246, 1},
+		{31, 42, 150, 3}, {31, 54, 150, 3}, {31, 64, 150, 3},
+		{31, 67, 83, 1}, {31, 124, 250, 1}
+	};
+	vm.playAnimationCues(cues, ARRAYSIZE(cues), first, last);
+}
+
+int Scene3110::actorHeight(const RunawayEngine &, Common::Point p) const {
+	return p.y > 510 ? 410 + (p.y - 510) * 45 / 190 : 410 + (p.y - 510) * 95 / 150;
+}
+
+bool Scene3110::canWalkInRoom(const RunawayEngine &vm) const {
+	return !vm.flag(kBehindPanel);
+}
+
+Common::U32String Scene3110::hotspotName(const RunawayEngine &vm, byte id) const {
+	if (id == 5 && vm.flag(kSawPhotographer))
+		return vm._strings.translate("ABORIGINAL PHOTOGRAPHER");
+	return RunawayScene::hotspotName(vm, id);
+}
+
+const char *Scene3110::actionCaption(const RunawayEngine &vm, byte id, bool use) const {
+	if (!use && id == 2)
+		return "LOOK TOWARDS THE END OF THE BEACH";
+	if (!use && id == 3)
+		return "LOOK TOWARDS THE BEACH";
+	if (use && id == 5 && vm.flag(kSawPhotographer))
+		return "TAKE THE CAMERA FROM THE NATIVE PHOTOGRAPHER";
+	if (id == 6 && vm.flag(kKnowsToken))
+		return use ? "LIFT PLATFORM" : "GO UNDER THE PLATFORM";
+	if (id == 9)
+		return use ? "REMOVE INSTRUCTIONS STICKER" : "READ INSTRUCTIONS";
+	return nullptr;
+}
+
+const char *Scene3110::itemCaption(const RunawayEngine &vm, byte id) const {
+	if (id == 6 && vm._selected == kLittleDemon) {
+		if (vm.flag(kGotToken))
+			return "PUT # UNDER THE PLATFORM AGAIN";
+		if (vm.flag(kKnowsToken))
+			return "RELEASE LITTLE DEMON UNDER THE PLATFORM";
+	}
+	if (id == 6 && vm._selected == kBeerBottle && vm.flag(kDemonOnStand))
+		return "GIVE LITTLE DEMON A TASTE OF HIS OWN MEDICINE";
+	return nullptr;
+}
+
+bool Scene3110::performAction(RunawayEngine &vm, uint action) const {
 	switch (action) {
 	case 301: case 302:
 		if (!vm.flag(kSawPanel)) {
@@ -250,65 +407,6 @@ bool performAction(RunawayEngine &vm, uint action) {
 	default: return false;
 	}
 	return true;
-}
-
-} // End of anonymous namespace
-
-const Room kScene3110 = {
-	kPhotoStand, 1224, 700, 35, {100, 0, 100, 0},
-	kHotspots, ARRAYSIZE(kHotspots), kItems, ARRAYSIZE(kItems), kResponses, ARRAYSIZE(kResponses),
-	nullptr, 0, performAction
-};
-
-void RunawayEngine::enterPhotoStand(uint entry) {
-	if (entry == 3111) {
-		_position = Common::Point(0, 650);
-		_facing = 3;
-		approach(225, 545, 1);
-	} else {
-		_position = Common::Point(1220, 400);
-		_facing = 5;
-		approach(920, 490, 5);
-	}
-	if (!flag(kVisitedStand)) {
-		say(0);
-		setFlag(kVisitedStand);
-	}
-}
-
-void RunawayEngine::drawPhotoStand() {
-	const uint bank = _animation ? _animation : _heldAnimation;
-	const uint frame = _animation ? _animationFrame : _heldFrame;
-	if (bank == 21 || bank == 8) {
-		// The dummy raises its camera as Brian poses and lowers it after the shutter.
-		drawGraphic(21, bank == 21 ? frame : 15);
-		drawGraphic(8, bank == 21 ? MIN<uint>(10, frame) : frame);
-		return;
-	}
-	if (flag(kBehindPanel) && bank != 19) {
-		drawGraphic(10);
-		if (breakers() & kPhotoPower) {
-			drawGraphic(14);
-			const uint light = (_roomTime / 100) % 18;
-			drawGraphic(17, light > 9 ? 18 - light : light);
-		} else {
-			drawGraphic(17);
-		}
-		drawGraphic(15, bank == 23 && frame >= 11 && frame <= 32 ? 9 : 0);
-		if (bank == 23)
-			drawGraphic(23, frame);
-	} else if (bank == 25 || bank == 31) {
-		// Brian holds his pose while Little Demon moves independently.
-		const uint hold = bank == 25 ? 28 : 35;
-		const uint end = bank == 25 ? 100 : 82;
-		drawGraphic(bank + 2, frame);
-		drawGraphic(bank, frame > hold && frame < end ? hold : frame);
-	} else if (bank) {
-		drawGraphic(bank, frame);
-	} else {
-		drawBrian();
-	}
-	drawGraphic(8);
 }
 
 } // End of namespace Runaway2

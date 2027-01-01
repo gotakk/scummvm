@@ -40,12 +40,14 @@ struct FontStyle {
 	byte textSlant;
 
 	uint16 fontSize;
+	uint16 fileFontId; // Number of the font in the file
 
 	uint16 r, g, b;
 
 	FontStyle();
 	void read(Common::ReadStreamEndian &textStream, Cast *cast);
 	void write(Common::SeekableWriteStream *writeStream);
+	Common::U32String decode(const Common::String &text, Cast *cast) const;
 };
 
 class Stxt {

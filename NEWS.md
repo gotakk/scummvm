@@ -13,22 +13,45 @@ For a more comprehensive changelog of the latest experimental code, see:
    - Added support for Nancy Drew: The White Wolf of Icicle Creek.
    - Added support for Nancy Drew: Legend of the Crystal Skull.
    - Added support for Nancy Drew: The Phantom of Venice.
-   - Added support for Nancy Drew: The Haunting of Castle Malloy
-   - Added support for Nancy Drew: Ransom of the Seven Ships
-   - Added support for Nancy Drew: Warnings at Waverly Academy
-   - Added support for Nancy Drew: Trail of the Twister
-   - Added support for Nancy Drew: Secrets Can Kill Remastered
-   - Added support for Nancy Drew: Shadow at the Water's Edge
-   - Added support for Nancy Drew: The Captive Curse
-   - Added support for Nancy Drew: Alibi in Ashes
+   - Added support for Nancy Drew: The Haunting of Castle Malloy.
+   - Added support for Nancy Drew: Ransom of the Seven Ships.
+   - Added support for Nancy Drew: Warnings at Waverly Academy.
+   - Added support for Nancy Drew: Trail of the Twister.
+   - Added support for Nancy Drew: Secrets Can Kill Remastered.
+   - Added support for Nancy Drew: Shadow at the Water's Edge.
+   - Added support for Nancy Drew: The Captive Curse.
+   - Added support for Nancy Drew: Alibi in Ashes.
    - Added support for Nancy Drew Dossier: Lights, Camera, Curses!
-   - Added support for Nancy Drew Dossier: Resorting to Danger
+   - Added support for Nancy Drew Dossier: Resorting to Danger.
+   - Added support for Another World: 20th Anniversary Edition.
+   - Added support for If You Give a Mouse a Cookie Interactive Storybook.
+   - Added support for Disney's Animated Storybook: The Lion King.
+   - Added support for Jan Pieńkowski Haunted House.
+   - Added support for Lamb Chop Loves Music.
+   - Added support for Fractured Fairy Tales: The Frog Prince.
+   - Added support for Disney's Animated Storybook: Winnie the Pooh and the Honey Tree.
+   - Added support for Disney's Animated Storybook: The Hunchback of Notre Dame.
+   - Added support for Puzzle Castle.
+   - Added support for Disney's Animated Storybook: 101 Dalmatians.
+   - Added support for Disney's Animated Storybook: Hercules.
+   - Added support for Disney's Animated Storybook: Pocahontas.
+   - Added support for Magic Fairy Tales: Barbie as Rapunzel.
+   - Added support for Akalabeth: World of Doom.
+   - Added support for Ultima I: The First Age of Darkness.
+   - Added support for Ultima II: Revenge of the Enchantress.
+   - Added support for Ultima III: Exodus.
+   - Added support for Ultima V: Warriors of Destiny.
+   - Added support for Might and Magic II: Gates to Another World.
+   - Added support for J.B. Harold: Blue Chicago Blues.
 
  General:
    - Improved GUI accessibility.
 
  AGI:
    - Added Macintosh B&W render mode.
+
+ Director:
+   - Added support for VideoWorks, VideoWorks II and Director 1.
 
  GRIM:
    - Rewrote iMUSE to match the original, adding 3D speech positioning.
@@ -42,9 +65,15 @@ For a more comprehensive changelog of the latest experimental code, see:
 
  MADS:
    - MT32 crash fixes for Dragonsphere.
+   - Fix crash talking to auxiliary power in Rex Nebular room 103.
+   - Fix crash talking to the monkey in Rex Nebular room 209.
+   - Fix prisoner speech line count in Rex Nebular room 307.
+   - Fix crash entering the elevator in Rex Nebular room 701.
+   - Fix text spacing on platforms where char is unsigned.
+   - Add upper bound check for save slots.
 
  MM:
-   - Integrated Dragoo84's M&M1 Bugfix and Enhanced Mode improvements pack
+   - Integrated Dragoo84's M&M1 Bugfix and Enhanced Mode improvements pack.
    - Party XP gain and training now work correctly.
    - A blue arrow is shown beside XP value to indicate when a level-up is possible.
    - Certain party members are now eligible for multiple attacks per turn, as originally intended.
@@ -67,6 +96,8 @@ For a more comprehensive changelog of the latest experimental code, see:
  SCUMM:
    - Added optional hotspot highlighting with object names.
    - Various fixes to Full Throttle bike fights.
+   - Fixed rendering accuracy issues in the TurboGrafx-16 version of Loom, such
+     as at the twisted stairs and at the entrance of the forge.
 
  Sherlock:
    - Improved resource handling by not keeping entire resource files in memory at all times.

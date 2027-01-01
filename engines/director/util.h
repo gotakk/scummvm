@@ -22,10 +22,10 @@
 #ifndef DIRECTOR_UTIL_H
 #define DIRECTOR_UTIL_H
 
-namespace Common {
-class String;
-class FSNode;
-class Path;
+#include "common/fs.h"
+
+namespace Graphics {
+struct MacMenuItem;
 }
 
 namespace Director {
@@ -49,6 +49,8 @@ Common::Path resolvePartialPath(const Common::String &path, const Common::Path &
 Common::Path resolvePathWithFuzz(const Common::String &path, const Common::Path &base, bool directory, const char **exts);
 Common::Path resolvePartialPathWithFuzz(const Common::String &path, const Common::Path &base, bool directory, const char **exts);
 Common::Path findAbsolutePath(const Common::String &path, bool directory = false, const char **exts = nullptr);
+// The sorted names in a folder with an absolute path, including saved files
+Common::StringArray listFolder(const Common::String &folder, Common::FSNode::ListMode mode);
 Common::Path findPath(const Common::Path &path, bool currentFolder = true, bool searchPaths = true, bool directory = false, const char **exts = nullptr);
 Common::Path findPath(const Common::String &path, bool currentFolder = true, bool searchPaths = true, bool directory = false, const char **exts = nullptr, Common::String currentPath_ = "");
 Common::Path findMoviePath(const Common::String &path, bool currentFolder = true, bool searchPaths = true, Common::String currentPath = "");
@@ -57,6 +59,19 @@ Common::Path findAudioPath(const Common::String &path, bool currentFolder = true
 
 Common::String getFileNameFromModal(bool save, const Common::String &suggested, const Common::String &title, const char *ext = "txt");
 Common::String savePrefix();
+Common::String getSavedFileName(const Common::String &path);
+
+// Returns the number of the button which was clicked
+uint showMessageBox(const Common::String &message, const Common::StringArray &buttons);
+
+// Keys by the numbers of Windows (VK_...), which are also the buttons of the mouse
+bool isWindowsKeyDown(int vkCode);
+// The movie gets these as if the user did it
+void injectWindowsKey(int vkCode, bool down);
+void injectMouse(Common::EventType type);
+
+// The modes of the screen as Windows lists them, false after the last one. All have 60 Hz.
+bool getDisplayMode(uint number, int &width, int &height, int &depth);
 
 bool hasExtension(Common::String filename);
 
@@ -71,16 +86,20 @@ Common::Path dumpFactoryName(const char *prefix, const char *name, const char *e
 
 bool isButtonSprite(SpriteType spriteType);
 
+/** Takes the icon of the item from the open resource files */
+void loadMenuIcon(Graphics::MacMenuItem *item);
+
 uint32 macTimeSeed();
 
 class RandomState {
 public:
 	uint32 _seed;
+	uint32 _state;	///< Of the generator before Director 7, which leaves the seed alone
 	uint32 _mask;
 	uint32 _len;
 
 	RandomState() {
-		_seed = _mask = _len = 0;
+		_seed = _state = _mask = _len = 0;
 	}
 
 	void setSeed(uint32 seed, bool runInit = true);
@@ -90,6 +109,7 @@ public:
 private:
 	void init(int len);
 	int32 genNextRandom();
+	int32 getOldRandom();
 	int32 perlin(int32 val);
 };
 
@@ -99,6 +119,11 @@ Common::SeekableReadStreamEndian *readZlibData(Common::SeekableReadStream &strea
 
 uint16 humanVersion(uint16 ver);
 
+// Of the built-in palettes, like #systemMac. The ID is not changed for unknown ones.
+void getPaletteBySymbol(const Common::String &name, CastMemberID &id);
+// The other way round, for paletteRef. Palettes in a cast are member references.
+Datum getPaletteRef(const CastMemberID &id);
+
 Common::Platform platformFromID(uint16 id);
 
 Common::CodePage getEncoding(Common::Platform platform, Common::Language language);
@@ -107,10 +132,11 @@ Common::CodePage detectFontEncoding(Common::Platform platform, uint16 fontId);
 int charToNum(Common::u32char_type_t ch);
 Common::u32char_type_t numToChar(int num);
 int compareStringOrder(const Common::String &s1, const Common::String &s2);
+// Characters which are equal in Lingo become the same one
+Common::U32String foldString(const Common::String &str);
 bool compareStringEquality(const Common::String &s1, const Common::String &s2);
 
 // Our implementation of strstr() with Director character order
-const char *d_strstr(const char *str, const char *substr);
 
 Common::String encodePathForDump(const Common::String &path);
 

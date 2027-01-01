@@ -24,6 +24,7 @@
 
 #include "common/config-manager.h"
 #include "common/debug-channels.h"
+#include "common/rendermode.h"
 #include "common/tokenizer.h"
 
 #include "graphics/macgui/macwindowmanager.h"
@@ -71,7 +72,6 @@ DirectorEngine::DirectorEngine(OSystem *syst, const DirectorGameDescription *gam
 
 	// Setup mixer
 	syncSoundSettings();
-	_defaultVolume = _mixer->getVolumeForSoundType(Audio::Mixer::kSFXSoundType);
 
 	// Load Palettes
 	loadDefaultPalettes();
@@ -112,7 +112,10 @@ DirectorEngine::DirectorEngine(OSystem *syst, const DirectorGameDescription *gam
 	_vfwPaletteHack = false;
 
 	_key = 0;
+	_heldKey = Common::KEYCODE_INVALID;
 	_keyCode = 0;
+	_pressedKey = 0;
+	_pressedKeyCode = 0;
 	_keyFlags = 0;
 
 	_wm = nullptr;
@@ -183,16 +186,20 @@ DirectorEngine::~DirectorEngine() {
 
 	delete _surface;
 	delete _primitives;
+
+	// The next start checks it before there is a new one
+	g_lingo = nullptr;
 }
 
 Movie *DirectorEngine::getCurrentMovie() const { return _currentWindow->getCurrentMovie(); }
 Common::String DirectorEngine::getCurrentPath() const { return _currentWindow->getCurrentPath(); }
+Common::String DirectorEngine::getRootPrefix() const {
+	return (getPlatform() == Common::kPlatformWindows && _version >= 400) ? "C:\\" : "@:";
+}
+
 Common::String DirectorEngine::getCurrentAbsolutePath() {
 	Common::String currentPath = getCurrentPath();
-	Common::String result;
-	result += (getPlatform() == Common::kPlatformWindows && _version >= 400) ? "C:\\" : "@:";
-	result += convertPath(currentPath);
-	return result;
+	return getRootPrefix() + convertPath(currentPath);
 }
 
 static bool buildbotErrorHandler(const char *msg) { return true; }
@@ -215,13 +222,27 @@ Window *DirectorEngine::getOrCreateWindow(Common::String &name) {
 	return window;
 }
 
+// The visible window in front, or the stage if there is none
+Window *DirectorEngine::getFrontWindow() const {
+	Window *front = _stage;
+	for (auto &it : _wm->getWindowStack()) {
+		if (it == _stage->getMacWindow())
+			front = _stage;
+		for (auto &window : _windowList) {
+			if (it == window->getMacWindow() && window->getMacWindow()->isVisible())
+				front = window;
+		}
+	}
+	return front;
+}
+
 void DirectorEngine::forgetWindow(Window *window) {
 	for (auto &it : _windowsToForget) {
 		if (it == window)
 			return;
 	}
 	window->setVisible(false, true);
-	window->getSoundManager()->stopSound();
+	window->getSoundManager()->stopSoundsOf(window);
 	_windowsToForget.push_back(window);
 }
 
@@ -252,6 +273,8 @@ void DirectorEngine::setVersion(uint16 version) {
 
 	debug("Switching to Director v%d", version);
 	_version = version;
+	_stage->initOptions();
+	_wm->setBackgroundWindow(_stage->getMacWindow(), _version >= 500);
 	_lingo->reloadBuiltIns();
 }
 
@@ -279,10 +302,16 @@ Common::Error DirectorEngine::run() {
 	//        we run mac-style menus     |   and we will redraw all widgets
 	_wmMode = Graphics::kWMModalMenuMode | Graphics::kWMModeManualDrawWidgets;
 
+	// Movies of Director 7 and later get the look of Mac OS 9
+	if (getPlatform() == Common::kPlatformMacintosh && getVersion() >= 700)
+		_wmMode |= Graphics::kWMModeMacOS9;
+
 	if (!debugChannelSet(-1, kDebugDesktop))
 		_wmMode |= Graphics::kWMModeFullscreen | Graphics::kWMModeNoDesktop;
 
-	if (ConfMan.getBool("true_color") || (getGameFlags() & GF_TRUECOLOR) || debugChannelSet(-1, kDebug32bpp)) {
+	_grayscale = getVersion() < 200 && Common::parseRenderMode(ConfMan.get("render_mode")) == Common::kRenderMacintoshBW;
+
+	if ((ConfMan.getBool("true_color") && !_grayscale) || (getGameFlags() & GF_TRUECOLOR) || debugChannelSet(-1, kDebug32bpp)) {
 		// Both 16bpp and 32bpp formats are supported, but 32bpp is always reported to the scripts.
 		_pixelformat = g_system->getSupportedFormats().front();
 		_colorDepth = _pixelformat.isCLUT8() ? 8 : 32;
@@ -319,7 +348,8 @@ Common::Error DirectorEngine::run() {
 	_stage->incRefCount();
 
 	// Set this as background so it doesn't come to foreground when multiple windows present
-	_wm->setBackgroundWindow(_stage->getMacWindow());
+	// Before D5 a click on it leaves the other windows active
+	_wm->setBackgroundWindow(_stage->getMacWindow(), _version >= 500);
 
 	if (!desktopEnabled())
 		_stage->disableBorder();
@@ -371,8 +401,13 @@ Common::Error DirectorEngine::run() {
 	bool loop = true;
 
 	while (loop) {
-		if (_stage->getCurrentMovie())
+		if (_stage->getCurrentMovie()) {
 			processSysEvents();
+
+			// An alert or a video may have taken the event
+			if (shouldQuit() && _stage->getCurrentMovie()->getScore()->_playState != kPlayStopped)
+				processEventQUIT();
+		}
 
 		setCurrentWindow(_stage);
 		g_lingo->switchStateFromWindow();
@@ -404,7 +439,10 @@ Common::Error DirectorEngine::run() {
 			}
 		}
 
-		g_director->delayMillis(10);
+		uint32 idle = _stage->getIdleTime();
+		for (auto &it : _windowList)
+			idle = MIN(idle, it->getIdleTime());
+		g_director->delayMillis(idle);
 #ifdef USE_IMGUI
 		// For performance reasons, disable the renderer callback if the ImGui debug flag isn't set
 		if (debugChannelSet(-1, kDebugImGui) != drawImGui) {

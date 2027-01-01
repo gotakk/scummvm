@@ -149,10 +149,23 @@ MacGuiImpl::MacDialogWindow::MacDialogWindow(MacGuiImpl *gui, OSystem *system, G
 		}
 
 		if (menuStyle == kMenuStyleDisabled) {
-			for (int y = 0; y < 19; y++) {
-				for (int x = 5; x < 635; x++) {
-					if (((x + y) & 1) == 0)
-						realScreen->setPixel(x, y, _white);
+			if (_gui->_vm->_isModernMacVersion) {
+				for (int y = 0; y < 19; y++) {
+					for (int x = 5; x < 635; x++) {
+						uint32 pixel = realScreen->getPixel(x, y);
+						if (pixel == 255) {
+							realScreen->setPixel(x, y, 253);
+						} else if (pixel >= 240 && pixel <= 245) {
+							realScreen->setPixel(x, y, pixel - 6);
+						}
+					}
+				}
+			} else {
+				for (int y = 0; y < 19; y++) {
+					for (int x = 5; x < 635; x++) {
+						if (((x + y) & 1) == 0)
+							realScreen->setPixel(x, y, _white);
+					}
 				}
 			}
 		} else if (menuStyle == kMenuStyleApple) {
@@ -970,9 +983,9 @@ void MacGuiImpl::MacDialogWindow::drawTexts(Common::Rect r, const TextLine *line
 
 		switch (lines[i].style) {
 		case kStyleHeader1:
-			f1->drawString(s, msg, x - 1, y + 1, width, fg, align);
+			f1->drawString(s, msg, x + 1, y + 1, width, fg, align);
 			f2->drawString(s, msg, x + 1, y + 1, width, fg, align);
-			f1->drawString(s, msg, x - 2, y, width, fg, align);
+			f1->drawString(s, msg, x, y, width, fg, align);
 			f2->drawString(s, msg, x, y, width, bg, align);
 			break;
 

@@ -22,9 +22,11 @@
 #ifndef DIRECTOR_CASTMEMBER_DIGITALVIDEO_H
 #define DIRECTOR_CASTMEMBER_DIGITALVIDEO_H
 
+#include "director/sound.h"
 #include "director/castmember/castmember.h"
 
 namespace Video {
+class QuickTimeDecoder;
 class VideoDecoder;
 }
 
@@ -38,6 +40,10 @@ enum DigitalVideoType {
 	kDVUnknown = -1,
 };
 
+class XtraWidget;
+
+struct VideoSpriteState;
+
 class DigitalVideoCastMember : public CastMember {
 public:
 	DigitalVideoCastMember(Cast *cast, uint16 castId);
@@ -50,6 +56,8 @@ public:
 	static CastMember *createFromXtra(Cast *cast, uint16 castId, XtraCastMember *xtra);
 
 	bool isModified() override;
+	bool isDirectToStage() override;
+	bool hasOwnWindow();
 	Graphics::MacWidget *createWidget(Common::Rect &bbox, Channel *channel, SpriteType spriteType) override;
 
 	bool loadVideoFromCast();
@@ -58,12 +66,23 @@ public:
 	void startVideo();
 	void stopVideo();
 	void rewindVideo();
+
+	// The control bar of QuickTime, which is only shown direct to stage
+	bool hasControlBar() { return _showControls && isDirectToStage(); }
+	Common::Rect getControlBarRect(const Common::Rect &spriteRect) const;
+	void drawControlBar(Graphics::ManagedSurface *surface, const Common::Rect &bar);
+	// Both take the position in the bar. Returns whether the slider is dragged now.
+	bool clickControlBar(int x, int width);
+	void dragControlBar(int x, int width);
 	bool endOfVideo();
+	int getVolume() const { return _volume; }
+	void setVolume(int volume);
 	void reloadVideo();
 
 	uint getTimeScale();
 	uint getMovieCurrentTime();
 	uint getMovieCurrentTimeMillis();
+	void drawLastFrame(Graphics::ManagedSurface *surface, const Common::Rect &bbox);
 	uint getDuration();
 	uint getMovieTotalTime();
 	uint getMovieTotalTimeMillis();
@@ -73,20 +92,38 @@ public:
 	void setMovieTime(int units);
 	void setMovieRate(double rate);
 	void setFrameRate(int rate);
+	// The numbers of the tracks begin with 1. Times are in the time scale of the movie.
+	int getTrackCount();
+	const char *getTrackType(int track);	// nullptr for unknown ones
+	int getTrackTime(int track, bool isEnd);
+	int findTrackSample(int track, bool isForward, bool onlyKeyFrames);
+	Common::String getTrackText(int track);
+	const Common::Array<CuePoint> &getCuePoints();
+	// Returns the numbers of the ones which are passed since the last call
+	Common::Array<int> processCuePoints();
+	int getMostRecentCuePoint() const { return _mostRecentCuePoint; }
 	bool getTrackEnabled(int track);
 	void setTrackEnabled(int track, bool value);
 
 	bool hasField(int field) override;
 	Datum getField(int field) override;
 	void setField(int field, const Datum &value) override;
+	bool hasProp(const Common::String &propName) override;
+	Datum getProp(const Common::String &propName) override;
+	void setProp(const Common::String &propName, const Datum &value, bool force = false) override;
+	bool hasSpriteProp(const Common::String &propName) override;
+	Datum getSpriteProp(int spriteId, const Common::String &propName) override;
+	void setSpriteProp(int spriteId, const Common::String &propName, const Datum &value) override;
+	Symbol getSpriteMethod(const Common::String &methodName) override;
+	bool ignoresControlBar(const Channel *channel) const;	// The sprite was told not to use clicks
 
 	Common::String formatInfo() override;
 
 	Common::Rect getInitialRect() override;
+	void getSpriteSize(int16 &width, int16 &height);	// Of sprites which are not stretched
 	Common::Point getRegistrationOffset() override;
 	Common::Point getRegistrationOffset(int16 width, int16 height) override;
 
-	uint32 getCastDataSize() override;
 	void writeCastData(Common::SeekableWriteStream *writeStream) override;
 	bool canWriteCastData() override;
 
@@ -103,7 +140,9 @@ public:
 	int _scaleX, _scaleY;	// D7+: playback size percentages [x, y]; [100, 100] = original size
 	bool _showControls;
 	bool _directToStage;
+	int _volume;	// Of the sprite, not heard when the sound of the member is off
 	bool _avimovie, _qtmovie;
+	bool _isXtra = false;
 	bool _dirty;
 	bool _emptyFile;
 	bool _useLinkedPath;
@@ -118,6 +157,42 @@ public:
 	Video::VideoDecoder *_video;
 	Graphics::Surface *_lastFrame;
 
+	void updateControlBar(bool hadControlBar);
+
+private:
+	void readCuePoints();
+	void syncCuePoints();
+
+	Common::Array<CuePoint> _cuePoints;
+	bool _cuePointsRead = false;
+	uint _nextCuePoint = 0;
+	int _mostRecentCuePoint = 0;	// From 1 on
+	uint _lastCueTime = 0;
+	bool _isStreamed = false;	// The file is played before all of it is loaded
+
+	// The rest is only used by the QuickTime Xtra
+	double _rotation = 0;	// Clockwise
+	Common::Point _translation;
+	CastMemberID _maskId;	// Its dark pixels show the video
+	bool _invertMask = false;
+	void drawTurned(Graphics::ManagedSurface *surface, const Graphics::Surface &frame);
+	void createMask(XtraWidget *widget);
+	Common::String _storedFilename;	// Of the data of Director 6.5
+	void readOldXtraData(const Common::Array<byte> &data);
+	VideoSpriteState getView(Channel *channel) const;
+	double getStartRate();
+
+	Video::QuickTimeDecoder *getQuickTime();
+	int getTrackIndex(int track);
+	void updateMovieRect();
+	void drawTextTracks(Graphics::ManagedSurface *surface);
+	bool playBackwards();
+
+	Common::Rect _movieRect;	// All pictures and texts together
+	Common::Rect _pictureRect;	// The place of the picture in it
+	uint32 _lastBackwardStep;	// When the video was moved for a negative movieRate
+
+public:
 	Channel *_channel;
 };
 

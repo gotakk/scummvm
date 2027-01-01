@@ -26,6 +26,7 @@
 #include "graphics/macgui/macwindowmanager.h"
 
 #include "director/director.h"
+#include "director/channel.h"
 #include "director/movie.h"
 #include "director/score.h"
 #include "director/window.h"
@@ -63,8 +64,7 @@ enum TransitionDirection {
 
 enum {
 	kNumStrips = 16,
-	kNumChecks = 16,
-	kNumBlinds = 12
+	kNumChecks = 16
 };
 
 #define TRANS(t,a,d) {t,#t,a,d}
@@ -155,22 +155,29 @@ void Window::stepTransition(TransParams &t, int step) {
 	g_director->draw();
 }
 
-void Window::playTransition(uint frame, RenderMode mode, uint16 transDuration, uint8 transArea, uint8 transChunkSize, TransitionType transType, CastMemberID paletteId) {
+void Window::playTransition(uint frame, RenderMode mode, uint16 transDuration, uint8 transArea, uint8 transChunkSize, TransitionType transType, CastMemberID paletteId, int stepTicks, int blinds, const TransitionXtra *xtra) {
 	// Play a transition and return the number of subframes rendered
 	TransParams t;
 
-	if (transType < 1 || transType > ARRAYSIZE(transProps) - 1) {
+	if (xtra && !xtra->symbol.empty()) {
+		t.xtra = *xtra;
+		transType = kTransNone;
+	} else if (transType < 1 || transType > ARRAYSIZE(transProps) - 1) {
 		warning("playTransition(): transType is not in [1..%d]: %d", ARRAYSIZE(transProps) - 1, transType);
 		return;
 	}
 
 	t.type = transType;
-	t.duration = MAX<uint16>(250, transDuration); // When duration is < 1/4s, make it 1/4
+	t.duration = stepTicks >= 0 ? 32000 : MAX<uint16>(250, transDuration); // When duration is < 1/4s, make it 1/4
 	t.frame = frame;
-	t.chunkSize = MAX<uint>(1, transChunkSize);
+	t.blinds = blinds;
+	t.chunkSize = stepTicks >= 0 && !transChunkSize ? 16 : MAX<uint>(1, transChunkSize);
 	t.area = MAX<uint>(0, transArea);
 
 	debugC(2, kDebugImages, "Window::playTransition(): Playing transition %d", t.type);
+
+	if (!t.xtra.symbol.empty())
+		t.duration = transDuration;	// Without a shortest one
 
 	// If we requested fast transitions, speed everything up
 	if (debugChannelSet(-1, kDebugFast))
@@ -207,7 +214,11 @@ void Window::playTransition(uint frame, RenderMode mode, uint16 transDuration, u
 		// Changed area transition
 		score->updateSprites(mode);
 
-		clipRect = score->getChannelDirtyRectBounds();
+		clipRect = _overviewTransitionRect.isEmpty() ? score->getChannelDirtyRectBounds() : _overviewTransitionRect;
+
+		// Without any change the transition covers the entire stage
+		if (clipRect.isEmpty())
+			clipRect = Common::Rect(innerDims.width(), innerDims.height());
 
 		// Some transitions depend upon an even clipRect size
 		if (clipRect.width() % 2 == 1)
@@ -218,7 +229,11 @@ void Window::playTransition(uint frame, RenderMode mode, uint16 transDuration, u
 
 		clipRect.clip(Common::Rect(innerDims.width(), innerDims.height()));
 
-		render(true, &nextFrame);
+		// Up to D6 trails inside of the area are wiped, later versions paint only what has changed
+		const bool keepTrails = g_director->getVersion() >= 700;
+		if (keepTrails)
+			nextFrame.copyFrom(currentFrame);
+		render(!keepTrails, &nextFrame);
 	} else {
 		// Full stage transition
 		score->updateSprites(mode);
@@ -228,9 +243,16 @@ void Window::playTransition(uint frame, RenderMode mode, uint16 transDuration, u
 		clipRect.moveTo(0, 0);
 	}
 
+	if (!t.xtra.symbol.empty()) {
+		transXtra(t, clipRect, currentFrame, &nextFrame);
+		return;
+	}
+
 	Common::Rect rfrom, rto;
 
 	initTransParams(t, clipRect);
+	if (stepTicks >= 0)
+		t.stepDuration = MAX(stepTicks, 1) * 1000 / 60;
 
 	Graphics::ManagedSurface *blitFrom;
 	bool fullredraw = false;
@@ -568,6 +590,10 @@ void Window::playTransition(uint frame, RenderMode mode, uint16 transDuration, u
 
 		composeSurface->blitFrom(*blitFrom, rfrom, Common::Point(rto.left, rto.top));
 
+		// The step sizes are rounded down, so the last step may not reach the end
+		if (i == t.steps)
+			composeSurface->blitFrom(nextFrame, clipRect, Common::Point(clipRect.left, clipRect.top));
+
 		if (_vm->processSysEvents(true)) {
 			exitTransition(t, &nextFrame, clipRect);
 			break;
@@ -614,6 +640,151 @@ static uint32 randomSeed[33] = {
 	0x14000000UL, 0x32800000UL, 0x48000000UL, 0xa3000000UL
 };
 
+// Draws the frame. Each separate area which has changed appears with the dissolve of its sprite
+bool Window::playDissolvesVW(RenderMode mode) {
+	Score *score = getCurrentMovie()->getScore();
+	Graphics::ManagedSurface *composeSurface = _window->getSurface();
+	const Common::Rect stage(composeSurface->w, composeSurface->h);
+	Graphics::ManagedSurface nextFrame(composeSurface->w, composeSurface->h, g_director->_pixelformat);
+	nextFrame.copyFrom(*composeSurface);
+
+	score->updateSprites(mode);
+
+	struct Area {
+		Common::Rect rect;
+		int channel;	// The last one with a dissolve
+	};
+	Common::Array<Area> areas;
+	if (_dissolvesVW.contains(0)) {
+		// The player fills the screen
+		areas.push_back({ Common::Rect(MAX<int>(stage.width(), 640), MAX<int>(stage.height(), 480)), 0 });
+	} else {
+		for (uint i = 0; i < score->_channels.size(); i++) {
+			Channel *channel = score->_channels[i];
+			if (!channel->_needsDraw)
+				continue;
+			Area area = { channel->getBbox(), _dissolvesVW.contains(i) ? (int)i : -1 };
+			if (area.rect.isEmpty())
+				area.rect = channel->_lastRenderedBbox;
+			else if (!channel->_lastRenderedBbox.isEmpty())
+				area.rect.extend(channel->_lastRenderedBbox);
+			area.rect.clip(stage);
+			area.rect.left &= ~15;
+			if (area.rect.isEmpty())
+				continue;
+			// The larger area can touch others
+			for (uint j = 0; j < areas.size();) {
+				if (areas[j].rect.intersects(area.rect)) {
+					area.rect.extend(areas[j].rect);
+					area.channel = MAX(area.channel, areas[j].channel);
+					areas.remove_at(j);
+					j = 0;
+				} else {
+					j++;
+				}
+			}
+			areas.push_back(area);
+		}
+	}
+
+	render(false, &nextFrame);
+
+	bool isShown = true;
+	for (auto &it : areas) {
+		DissolveVW dissolve;
+		if (it.channel >= 0) {
+			dissolve = _dissolvesVW[it.channel];
+			_dissolvesVW.erase(it.channel);
+		}
+		// After pixels have dissolved, the original does not show the other areas until they are drawn again
+		if (!isShown)
+			continue;
+		if (it.channel >= 0) {
+			dissolveVW(dissolve, it.rect, nextFrame);
+			_window->setDirty(true);
+			isShown = !dissolve.isRandom;
+			if (dissolve.amount > 0 && dissolve.amount < 100)	// It stays like this
+				continue;
+		}
+		it.rect.clip(stage);
+		composeSurface->blitFrom(nextFrame, it.rect, Common::Point(it.rect.left, it.rect.top));
+		_window->setDirty(true);
+	}
+	g_director->draw();
+	return true;
+}
+
+// The original has no clock here, the times are measured (Macintosh II). With 6 patterns it never ends
+void Window::dissolveVW(const DissolveVW &dissolve, const Common::Rect &r, const Graphics::ManagedSurface &nextFrame) {
+	Graphics::ManagedSurface *composeSurface = _window->getSurface();
+	const uint32 width = r.width();
+	const uint32 total = width * r.height();
+	const uint32 start = g_system->getMillis();
+	auto copyPixel = [&](int x, int y) {
+		if (x < composeSurface->w && y < composeSurface->h)
+			composeSurface->setPixel(x, y, nextFrame.getPixel(x, y));
+	};
+
+	if (!dissolve.isRandom) {
+		static const byte patterns[][8] = {
+			{ 0x02, 0x04, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00 },
+			{ 0x02, 0x04, 0x08, 0x10, 0x00, 0x00, 0x00, 0x00 },
+			{ 0x02, 0x04, 0x08, 0x10, 0x20, 0x40, 0x80, 0x00 },
+			{ 0x03, 0x06, 0x0c, 0x18, 0x30, 0x60, 0xc0, 0x80 },
+			{ 0x48, 0x91, 0x23, 0x46, 0x8c, 0x19, 0x32, 0x64 },
+			{ 0x37, 0x6e, 0xdc, 0xb9, 0x73, 0xe6, 0xcc, 0x98 },
+			{ 0xfc, 0xf9, 0xf3, 0xe7, 0xcf, 0x9f, 0x3f, 0x7f },
+			{ 0xfd, 0xfb, 0xf7, 0xef, 0xdf, 0xbf, 0x7f, 0xff },
+			{ 0xfd, 0xfb, 0xf7, 0xef, 0xef, 0xff, 0xff, 0xff },
+			{ 0xfd, 0xfb, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff }
+		};
+		const uint32 kPixelsPerMilli = 1200;
+		for (int i = 1; i <= dissolve.rate; i++) {
+			const int pattern = 11 * i / (dissolve.rate + 1);
+			for (int y = r.top; pattern && y < r.bottom; y++) {
+				for (int x = r.left; x < r.right; x++) {
+					if (patterns[pattern - 1][y & 7] & (0x80 >> (x & 7)))
+						copyPixel(x, y);
+				}
+			}
+			_window->setDirty(true);
+			g_director->draw();
+			if (_vm->processSysEvents(true))
+				return;
+			const uint32 end = start + i * total / kPixelsPerMilli, now = g_system->getMillis();
+			g_director->delayMillis(end > now ? end - now : 1);
+		}
+		return;
+	}
+
+	const uint32 kCyclesPerMilli = 15667, kPixelCycles = 48, kDelayCycles = 40, kStepMillis = 17;
+	const uint32 seed = randomSeed[MAX(getLog2(total - 1), 2)];
+	const uint32 cycles = kPixelCycles + (dissolve.rate > 1 ? dissolve.rate * kDelayCycles : 0);
+	uint32 left = total / 100 * dissolve.amount;
+	if (dissolve.amount == 0 || dissolve.amount == 100)
+		left = total;
+	uint32 count = 0, steps = 0;
+	// The first pixel is not part of the sequence
+	copyPixel(r.left, r.top);
+	for (uint32 pos = seed; pos && left; pos = pos == 1 ? 0 : (pos & 1) ? (pos >> 1) ^ seed : pos >> 1) {
+		if (pos < total) {
+			copyPixel(r.left + pos % width, r.top + pos / width);
+			left--;
+		}
+		count++;
+		if ((uint64)count * cycles < (uint64)(steps + 1) * kStepMillis * kCyclesPerMilli)
+			continue;
+		steps++;
+		_window->setDirty(true);
+		g_director->draw();
+		if (_vm->processSysEvents(true))
+			return;
+		const uint32 end = start + steps * kStepMillis, now = g_system->getMillis();
+		if (end > now)
+			g_director->delayMillis(end - now);
+	}
+}
+
 void Window::dissolveTrans(TransParams &t, Common::Rect &clipRect, Graphics::ManagedSurface *nextFrame) {
 	Graphics::ManagedSurface *composeSurface = _window->getSurface();
 	uint w = clipRect.width();
@@ -629,7 +800,11 @@ void Window::dissolveTrans(TransParams &t, Common::Rect &clipRect, Graphics::Man
 	switch (t.type) {
 	case kTransDissolveBitsFast:
 	case kTransDissolveBits:
-		if (t.chunkSize >= 32) {
+		// The chunk size is in bits, but in high color at least whole pixels are copied
+		if (g_director->_pixelformat.bytesPerPixel > 1) {
+			t.xStepSize = MAX<int>(1, t.chunkSize / (8 * g_director->_pixelformat.bytesPerPixel));
+			w = (w + t.xStepSize - 1) / t.xStepSize;
+		} else if (t.chunkSize >= 32) {
 			w = (w + 3) >> 2;
 			t.xStepSize = 4;
 		} else if (t.chunkSize >= 16) {
@@ -755,23 +930,10 @@ void Window::dissolveTrans(TransParams &t, Common::Rect &clipRect, Graphics::Man
 						x += clipRect.left;
 						y += clipRect.top;
 
-						if (g_director->_pixelformat.bytesPerPixel == 1) {
-							byte *dst = (byte *)composeSurface->getBasePtr(x, y);
-							byte *src = (byte *)nextFrame->getBasePtr(x, y);
+						byte *dst = (byte *)composeSurface->getBasePtr(x, y);
+						const byte *src = (const byte *)nextFrame->getBasePtr(x, y);
 
-							*dst = ((*dst & ~mask) | (*src & mask)) & 0xff;
-						} else if (g_director->_pixelformat.bytesPerPixel == 2) {
-							uint16 *dst = (uint16 *)composeSurface->getBasePtr(x, y);
-							uint16 *src = (uint16 *)nextFrame->getBasePtr(x, y);
-
-							*dst = ((*dst & ~mask) | (*src & mask)) & 0xff;
-						} else {
-							uint32 *dst = (uint32 *)composeSurface->getBasePtr(x, y);
-							uint32 *src = (uint32 *)nextFrame->getBasePtr(x, y);
-
-							*dst = ((*dst & ~mask) | (*src & mask)) & 0xff;
-
-						}
+						*dst = (*dst & ~mask) | (*src & mask);
 					}
 				}
 
@@ -959,7 +1121,7 @@ void Window::transMultiPass(TransParams &t, Common::Rect &clipRect, Graphics::Ma
 		switch (t.type) {
 		case kTransVenetianBlind:							// 37
 			rto.setHeight(t.yStepSize * (i + 1));
-			for (int r = 0; r < kNumBlinds; r++) {
+			for (int r = 0; r < t.blinds; r++) {
 				rto.moveTo(0, r * t.stripSize);
 				rects.push_back(rto);
 			}
@@ -1079,7 +1241,7 @@ void Window::transMultiPass(TransParams &t, Common::Rect &clipRect, Graphics::Ma
 
 		case kTransVerticalBinds:							// 49
 			rto.setWidth(t.xStepSize * (i + 1));
-			for (int r = 0; r < kNumBlinds; r++) {
+			for (int r = 0; r < t.blinds; r++) {
 				rto.moveTo(r * t.stripSize, 0);
 				rects.push_back(rto);
 			}
@@ -1257,13 +1419,13 @@ void Window::initTransParams(TransParams &t, Common::Rect &clipRect) {
 
 	case kTransDirBlindsV:
 		t.xStepSize = t.chunkSize;
-		t.stripSize = (w + kNumBlinds - 1) / kNumBlinds;
+		t.stripSize = (w + t.blinds - 1) / t.blinds;
 		t.steps = (t.stripSize + t.xStepSize - 1) / t.xStepSize;
 		break;
 
 	case kTransDirBlindsH:
 		t.yStepSize = t.chunkSize;
-		t.stripSize = (h + kNumBlinds - 1) / kNumBlinds;
+		t.stripSize = (h + t.blinds - 1) / t.blinds;
 		t.steps = (t.stripSize + t.yStepSize - 1) / t.yStepSize;
 		break;
 

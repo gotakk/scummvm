@@ -35,6 +35,7 @@
 #include "director/castmember/movie.h"
 #include "director/types.h"
 #include "director/window.h"
+#include "director/castmember/text.h"
 
 namespace Director {
 
@@ -119,6 +120,15 @@ void Movie::setPrimaryEventHandler(LEvent event, const Common::String &code) {
 	mainArchive->replaceCode(code, kEventScript, event);
 }
 
+void Movie::flipButton(uint16 channelId) {
+	Sprite *sprite = _score->_channels[channelId]->_sprite;
+	// Since D7 push buttons are left out
+	const bool isPush = g_director->getVersion() >= 700 && sprite->_cast && sprite->_cast->_type == kCastButton &&
+		((TextCastMember *)sprite->_cast)->_buttonType == kTypeButton;
+	if (sprite->isButton() && !isPush && _checkBoxAccess != 2)
+		sprite->_cast->_hilite = _checkBoxAccess == 1 || !sprite->_cast->_hilite;
+}
+
 void Movie::resolveScriptEvent(LingoEvent &event) {
 	// Resolve the script details of an event.
 	// This must be done at execution time, as it relies on
@@ -154,6 +164,14 @@ void Movie::resolveScriptEvent(LingoEvent &event) {
 		event.channelId = spriteId;
 	}
 
+	// If an earlier script jumped to a frame without this sprite, it gets no more frame events
+	if (event.channelId && (event.event == kEventEnterFrame || event.event == kEventExitFrame)) {
+		Channel *channel = _score->getChannelById(event.channelId);
+		int nextFrame = _score->getNextFrame();
+		if (nextFrame && (nextFrame < channel->_startFrame || nextFrame > channel->_endFrame))
+			return;
+	}
+
 	// mouseDown/mouseUp events will have one of each of the source types queued.
 	// run these steps at the very beginning (i.e. before the first source type).
 	if (event.eventHandlerSourceType == kPrimaryHandler) {
@@ -163,45 +181,56 @@ void Movie::resolveScriptEvent(LingoEvent &event) {
 			}
 
 			if (event.channelId > 0) {
-				if (_score->_channels[event.channelId]->_sprite->shouldHilite()) {
+				Sprite *pressed = _score->_channels[event.channelId]->_sprite;
+				if (pressed->shouldHilite() && !(pressed->_immediate && _vm->getVersion() < 600)) {
 					_currentHiliteChannelId = event.channelId;
 					g_director->_wm->_hilitingWidget = true;
 					g_director->getCurrentWindow()->setDirty(true);
 					_score->_channels[_currentHiliteChannelId]->setDirty();
 				}
 
-				CastMember *cast = getCastMember(_score->_channels[event.channelId]->_sprite->_castId);
-				if (cast && cast->_type == kCastButton)
+				if (_score->_channels[event.channelId]->_sprite->isButton())
 					_mouseDownWasInButton = true;
 
 				if (_score->_channels[event.channelId]->_sprite->_moveable) {
 					_draggingSpriteOffset = _score->_channels[event.channelId]->getPosition() - event.mousePos;
 					_currentDraggedChannel = _score->_channels[event.channelId];
+					_lastDragPos = Common::Point(-1, -1);
 				}
 
 				// In the case of clicking the mouse, it is possible for a mouseDown action to
 				// change the cast member underneath. on mouseUp should always load the cast
 				// script for the original cast member, not the new one.
+				_currentMouseDownChannelId = event.channelId;
 				_currentMouseDownCastID = _score->_channels[event.channelId]->_sprite->_castId;
 				_currentMouseDownSpriteScriptID = _score->_channels[event.channelId]->_sprite->_scriptId;
-				_currentMouseDownSpriteImmediate = _score->_channels[event.channelId]->_sprite->_immediate;
 			} else {
 				_currentHiliteChannelId = 0;
 				_mouseDownWasInButton = false;
 				_draggingSpriteOffset = Common::Point(0, 0);
 				_currentDraggedChannel = nullptr;
+				_currentMouseDownChannelId = 0;
 				_currentMouseDownCastID = CastMemberID();
 				_currentMouseDownSpriteScriptID = CastMemberID();
-				_currentMouseDownSpriteImmediate = false;
 			}
 
 		} else if ((event.event == kEventMouseUp) || (event.event == kEventRightMouseUp)) {
-			if (_currentHiliteChannelId && _score->_channels[_currentHiliteChannelId]) {
+			const uint releasedId = _currentHiliteChannelId ? _currentHiliteChannelId : (_mouseDownWasInButton ? event.channelId : 0);
+			if (releasedId) {
 				g_director->getCurrentWindow()->setDirty(true);
-				_score->_channels[_currentHiliteChannelId]->setDirty();
+				_score->_channels[releasedId]->setNeedsDraw();
+				// The widget gets the event only after the script
+				Graphics::MacWidget *widget = _score->_channels[releasedId]->_widget;
+				if (_score->_channels[releasedId]->_sprite->isButton() && widget) {
+					widget->setActive(false);
+					widget->draw();
+				}
 			}
 			g_director->_wm->_hilitingWidget = false;
 
+			// Before D7, the release moves the sprite once more, even if a script has placed it elsewhere
+			if (_currentDraggedChannel && _currentDraggedChannel->_sprite->_moveable && g_director->getVersion() < 700)
+				dragSprite(event.mousePos);
 			_currentDraggedChannel = nullptr;
 
 			// If this is a button cast member, and the last mouse down event was in a button
@@ -209,16 +238,48 @@ void Movie::resolveScriptEvent(LingoEvent &event) {
 			// Now you might think, "Wait, we don't flip this flag in the mouseDown event.
 			// And why any button??? This doesn't make any sense."
 			// No, it doesn't make sense, but it's what Director does.
-			if (_mouseDownWasInButton && event.channelId) {
-				CastMember *cast = getCastMember(_score->_channels[event.channelId]->_sprite->_castId);
-				if (cast && cast->_type == kCastButton)
-					cast->_hilite = !cast->_hilite;
+			if (_mouseDownWasInButton && event.channelId)
+				flipButton(event.channelId);
+			if (_vm->getVersion() < 100 && event.channelId && _currentMouseDownCastID.member)
+				_score->clickButtonVW(event.channelId);
+			// Released on another sprite: that one gets the event, but only if a sprite was pressed
+			if (_vm->getVersion() < 400 && _currentMouseDownChannelId) {
+				const int invertStyle = getInvertStyleVW();
+				if (invertStyle == 2 || (invertStyle == 1 && event.channelId != _currentMouseDownChannelId)) {
+					_currentMouseDownCastID = CastMemberID();
+					_currentMouseDownSpriteScriptID = CastMemberID();
+				} else if (event.channelId != _currentMouseDownChannelId) {
+					const Sprite *released = _score->_channels[event.channelId]->_sprite;
+					_currentMouseDownCastID = released->_castId;
+					_currentMouseDownSpriteScriptID = released->_scriptId;
+				}
+				_currentMouseDownChannelId = 0;
 			}
 			_currentHiliteChannelId = 0;
 			_mouseDownWasInButton = false;
+			// The script could wait, for example in an alert
+			if (releasedId) {
+				if (_score->_channels[releasedId]->_sprite->isButton())	// It may look different now
+					_score->_channels[releasedId]->replaceWidget(CastMemberID(), true);
+				_window->render();
+			}
 			g_director->loadSlowdownCooloff();
 		}
 	}
+
+	// The mouseUp of an immediate button before Director 4 comes without the primary event
+	if (_vm->getVersion() < 400 && event.event == kEventMouseUp && event.eventHandlerSourceType == kSpriteHandler && _mouseDownWasInButton && event.channelId) {
+		_mouseDownWasInButton = false;
+		flipButton(event.channelId);
+		_score->_channels[event.channelId]->replaceWidget(CastMemberID(), true);
+		_score->_channels[event.channelId]->setDirty();
+	}
+
+	// With outdated Lingo mouseUp goes no further than the sprite, since the
+	// frame script would run its statements outside of handlers
+	if (_vm->getVersion() >= 600 && _allowOutdatedLingo && (event.event == kEventMouseUp || event.event == kEventRightMouseUp)
+			&& (event.eventHandlerSourceType == kFrameHandler || event.eventHandlerSourceType == kMovieHandler))
+		return;
 
 	switch (event.eventHandlerSourceType) {
 	case kPrimaryHandler:
@@ -252,16 +313,12 @@ void Movie::resolveScriptEvent(LingoEvent &event) {
 				return;
 
 			CastMemberID scriptId;
-			bool immediate = false;
-			Common::String initializerParams;
 			// Before D4, mouseUp goes to the mouseDown sprite; from D4 on it goes
 			// to the sprite under the mouse at release (see T_EVNT21 in D4-unit).
 			if (((event.event == kEventMouseUp) || (event.event == kEventRightMouseUp)) && _vm->getVersion() < 400) {
 				scriptId = _currentMouseDownSpriteScriptID;
-				immediate = _currentMouseDownSpriteImmediate;
 			} else if (((event.event == kEventKeyDown) || (event.event == kEventKeyUp)) && _vm->getVersion() < 400) {
 				scriptId = _currentKeyDownSpriteScriptID;
-				immediate = _currentKeyDownSpriteImmediate;
 			} else {
 				// clickOn must reflect the release sprite so drop-target scripts
 				// can identify the channel
@@ -275,16 +332,14 @@ void Movie::resolveScriptEvent(LingoEvent &event) {
 					return;
 
 				if (_vm->getVersion() >= 600) {
-					if (event.behaviorIndex >= 0) {
-						if (event.behaviorIndex >= (int)sprite->_behaviors.size()) {
-							warning("Movie::resolveScriptEvent: invalid behavior index %d, ignoring", event.behaviorIndex);
-						} else {
-							scriptId = sprite->_behaviors[event.behaviorIndex].memberID;
-							initializerParams = sprite->_behaviors[event.behaviorIndex].initializerParams;
-						}
-					} else {
+					const Common::Array<Datum> &behaviors = _score->_channels[event.channelId]->getScriptInstances();
+					if (event.behaviorIndex < 0 || event.behaviorIndex >= (int)behaviors.size() || behaviors[event.behaviorIndex].type != OBJECT)
 						return;
-					}
+					event.scriptType = kScoreScript;
+					if (event.behaviorIndex < (int)sprite->_behaviors.size())
+						event.scriptId = sprite->_behaviors[event.behaviorIndex].memberID;
+					event.scriptInstance = behaviors[event.behaviorIndex].u.obj;
+					return;
 				} else {
 					if (!sprite->_scriptId.member) {
 						return;
@@ -292,18 +347,6 @@ void Movie::resolveScriptEvent(LingoEvent &event) {
 
 					scriptId = sprite->_scriptId;
 				}
-
-				immediate = sprite->_immediate;
-			}
-
-			if (_vm->getVersion() >= 600) {
-				event.scriptType = kScoreScript;
-				event.scriptId = scriptId;
-				if (event.behaviorIndex >= 0 && event.behaviorIndex < (int)_score->_channels[event.channelId]->_scriptInstanceList.size())
-					event.scriptInstance = _score->_channels[event.channelId]->_scriptInstanceList[event.behaviorIndex].u.obj;
-				else
-					warning("resolveScriptEvent: behaviorIndex %d out of range", event.behaviorIndex);
-				return;
 			}
 
 			// Sprite (score) script
@@ -313,10 +356,10 @@ void Movie::resolveScriptEvent(LingoEvent &event) {
 					// D4-style event handler
 					event.scriptType = kScoreScript;
 					event.scriptId = scriptId;
-				} else if (script->_eventHandlers.contains(kEventGeneric)) {
+				} else if (script->_eventHandlers.contains(kEventGeneric) || (_vm->getVersion() < 400 && script->_eventHandlers.empty())) {
 					// D3-style sprite script, not contained in a handler
-					// If sprite is immediate, its script is run on mouseDown, otherwise on mouseUp
-					if ((event.event == kEventMouseDown && immediate) || (event.event == kEventMouseUp && !immediate)) {
+					// Before D4, one with only a comment also keeps the script of the cast member from running
+					if (event.event == kEventMouseUp) {
 						event.event = kEventGeneric;
 						event.scriptType = kScoreScript;
 						event.scriptId = scriptId;
@@ -345,7 +388,9 @@ void Movie::resolveScriptEvent(LingoEvent &event) {
 			if ((event.event == kEventKeyUp) || (event.event == kEventKeyDown))
 				targetCast = _currentKeyDownCastID;
 			if ((event.event == kEventMouseDown) || (event.event == kEventRightMouseDown) ||
-				(event.event == kEventMouseEnter) || (event.event == kEventMouseLeave)) {
+				(event.event == kEventMouseEnter) || (event.event == kEventMouseLeave) ||
+				(event.event == kEventEnterFrame) || (event.event == kEventExitFrame) ||
+				(event.event == kEventCuePassed)) {
 				if (!event.channelId)
 					return;
 				Sprite *sprite = _score->getSpriteById(event.channelId);
@@ -477,6 +522,19 @@ void Movie::queueEvent(Common::Queue<LingoEvent> &queue, LEvent event, int targe
 	 * [see: www.columbia.edu/itc/visualarts/r4110/s2001/handouts
 	 * /03_03_Event_Hierarchy.pdf]
 	 */
+	const bool isImmediateUp = event == kEventMouseUp && _currentMouseDownSpriteImmediate;
+	if (isImmediateUp) {	// A button has changed its look already
+		Channel *channel = _score->getChannelById(_vm->getVersion() < 400 ? _score->getActiveSpriteIDFromPos(pos) : _score->getMouseSpriteIDFromPos(pos));
+		if (channel && channel->_sprite->isButton()) {
+			channel->replaceWidget(CastMemberID(), true);
+			channel->setDirty();
+		}
+	}
+	if (isImmediateUp && _vm->getVersion() >= 400) {	// It was sent when the button was pressed
+		_currentMouseDownSpriteImmediate = false;
+		return;
+	}
+
 	switch (event) {
 	case kEventMouseDown:
 	case kEventMouseUp:
@@ -521,31 +579,31 @@ void Movie::queueEvent(Common::Queue<LingoEvent> &queue, LEvent event, int targe
 		break;
 	}
 
+	// Pressing an immediate sprite sends mouseUp at once, and nothing when the button is released
+	if (event == kEventMouseDown) {
+		uint16 spriteId = _vm->getVersion() < 400 ? _score->getActiveSpriteIDFromPos(pos) : _score->getMouseSpriteIDFromPos(pos);
+		Sprite *sprite = _score->getSpriteById(spriteId);
+		_currentMouseDownSpriteImmediate = sprite && sprite->_immediate;
+		if (_currentMouseDownSpriteImmediate && _vm->getVersion() < 600) {
+			queue.push(LingoEvent(kEventMouseDown, eventId, kSpriteHandler, false, pos, spriteId));
+			queue.push(LingoEvent(kEventMouseDown, eventId, kCastHandler, false, pos, spriteId));
+			_nextEventId++;
+			if (_vm->getVersion() >= 400)
+				queue.push(LingoEvent(kEventMouseUp, _nextEventId, kPrimaryHandler, true, pos));
+			queue.push(LingoEvent(kEventMouseUp, _nextEventId, kSpriteHandler, false, pos, spriteId));
+			queue.push(LingoEvent(kEventMouseUp, _nextEventId, kCastHandler, false, pos, spriteId));
+			return;
+		}
+	} else if (isImmediateUp) {	// Before Director 4 only the primary handler gets it
+		_currentMouseDownSpriteImmediate = false;
+		return;
+	}
+
 	if (_vm->getVersion() < 400) {
 		// In D2-3, specific objects handle each event, with no passing
 		switch(event) {
 		case kEventMouseUp:
-			if (_vm->getVersion() >= 300) {
-				uint16 spriteId = _score->getMouseSpriteIDFromPos(pos);
-				Sprite *sprite = _score->getSpriteById(spriteId);
-				if (sprite && sprite->_immediate)
-					break;
-			}
-			// fall through
 		case kEventMouseDown:
-			if (_vm->getVersion() >= 300) {
-				uint16 spriteId = _score->getMouseSpriteIDFromPos(pos);
-				Sprite *sprite = _score->getSpriteById(spriteId);
-				if (sprite && sprite->_immediate) {
-					queue.push(LingoEvent(kEventMouseDown, eventId, kSpriteHandler, false, pos));
-					queue.push(LingoEvent(kEventMouseDown, eventId, kCastHandler, false, pos));
-					_nextEventId++;
-					int mouseUpEventId = _nextEventId;
-					queue.push(LingoEvent(kEventMouseUp, mouseUpEventId, kSpriteHandler, false, pos));
-					queue.push(LingoEvent(kEventMouseUp, mouseUpEventId, kCastHandler, false, pos));
-					break;
-				}
-			}
 			queue.push(LingoEvent(event, eventId, kSpriteHandler, false, pos));
 			queue.push(LingoEvent(event, eventId, kCastHandler, false, pos));
 			break;
@@ -581,28 +639,11 @@ void Movie::queueEvent(Common::Queue<LingoEvent> &queue, LEvent event, int targe
 		 * for the same event will be ignored unless the pass command was called.
 		 */
 
-		uint16 spriteId = _score->getMouseSpriteIDFromPos(pos);
-		Sprite *sprite = _score->getSpriteById(spriteId);
-
 		switch (event) {
 		case kEventKeyUp:
 		case kEventKeyDown:
 		case kEventMouseUp:
-			if (sprite && sprite->_immediate) {
-				break;
-			}
-			// fall through
 		case kEventMouseDown:
-			if (sprite && sprite->_immediate) {
-				queue.push(LingoEvent(kEventMouseDown, eventId, kSpriteHandler, false, pos, spriteId));
-				queue.push(LingoEvent(kEventMouseDown, eventId, kCastHandler, false, pos, spriteId));
-				_nextEventId++;
-				int mouseUpEventId = _nextEventId;
-				queue.push(LingoEvent(kEventMouseUp, mouseUpEventId, kSpriteHandler, false, pos, spriteId));
-				queue.push(LingoEvent(kEventMouseUp, mouseUpEventId, kCastHandler, false, pos, spriteId));
-				break;
-			}
-			// fall through
 		case kEventRightMouseUp:
 		case kEventRightMouseDown:
 		case kEventBeginSprite:
@@ -613,16 +654,18 @@ void Movie::queueEvent(Common::Queue<LingoEvent> &queue, LEvent event, int targe
 		case kEventMouseUpOutSide:	// D6+
 		case kEventMouseWithin:		// D6+
 			if (_vm->getVersion() >= 600) {
+				if (targetId == 0 && (event == kEventBeginSprite || event == kEventEndSprite)) {
+					// Channel 0 is the script channel
+					queue.push(LingoEvent(event, eventId, kFrameHandler, false, pos));
+					break;
+				}
+
 				if (pointedSpriteId != 0) {
 					Channel *channel = _score->getChannelById(pointedSpriteId);
 
-					// Generate event for each behavior, and pass through for all but the last one.
-					// This is to allow multiple behaviors on a single sprite to each have a
-					// chance to handle the event.
-					for (uint i = 0; i < channel->_scriptInstanceList.size(); i++) {
-						bool passThrough = (i != channel->_scriptInstanceList.size() - 1);
-						queue.push(LingoEvent(event, eventId, kSpriteHandler, passThrough, pos, pointedSpriteId, i));
-					}
+					// All behaviors get the event. It goes on if none of them handles it without "pass"
+					for (uint i = 0; i < channel->getScriptInstances().size(); i++)
+						queue.push(LingoEvent(event, eventId, kSpriteHandler, true, pos, pointedSpriteId, i));
 
 					if (event == kEventBeginSprite || event == kEventEndSprite || event == kEventMouseUpOutSide
 							|| event == kEventPrepareFrame) {
@@ -636,11 +679,44 @@ void Movie::queueEvent(Common::Queue<LingoEvent> &queue, LEvent event, int targe
 				queue.push(LingoEvent(event, eventId, kSpriteHandler, false, pos, channelId));
 			}
 			queue.push(LingoEvent(event, eventId, kCastHandler, false, pos, channelId));
+
+			// Keys typed into a field do not go any further
+			if (event == kEventKeyDown && targetId != 0)
+				break;
+			// fall through
+
+		case kEventEnterFrame:
+		case kEventExitFrame:
+			// D6+ sends these to each sprite. The cast member script gets the
+			// event only if no behavior handles it.
+			if (_vm->getVersion() >= 600 && targetId != 0 && (event == kEventEnterFrame || event == kEventExitFrame)) {
+				// With outdated Lingo sprites do not get them, as before D6
+				if (_allowOutdatedLingo)
+					break;
+				Channel *channel = _score->getChannelById(targetId);
+				// shortcut: since D7 channels above the last one with a cell in the score get none,
+				// add this if a movie gives such a channel a list
+				for (uint i = 0; i < channel->getScriptInstances().size(); i++)
+					queue.push(LingoEvent(event, eventId, kSpriteHandler, true, pos, targetId, i));
+				queue.push(LingoEvent(event, eventId, kCastHandler, false, pos, targetId));
+				break;
+			}
+			// fall through
+
+		case kEventCuePassed:
+			// Sprites have a target, sound channels begin with the frame script
+			if (event == kEventCuePassed && targetId != 0) {
+				Channel *channel = _score->getChannelById(targetId);
+				for (uint i = 0; channel && i < channel->getScriptInstances().size(); i++)
+					queue.push(LingoEvent(event, eventId, kSpriteHandler, true, pos, targetId, i));
+				queue.push(LingoEvent(event, eventId, kCastHandler, false, pos, targetId));
+				// The frame script sees the currentSpriteNum of the sprite since D7
+				if (_vm->getVersion() >= 700)
+					channelId = targetId;
+			}
 			// fall through
 
 		case kEventIdle:
-		case kEventEnterFrame:
-		case kEventExitFrame:
 		case kEventTimeout:
 			queue.push(LingoEvent(event, eventId, kFrameHandler, false, pos, channelId));
 			// fall through
@@ -667,13 +743,52 @@ void Movie::queueEvent(Common::Queue<LingoEvent> &queue, LEvent event, int targe
 		}
 	}
 
+	// Since D6 a sprite can have several behaviors, all of them get the mouseDown first
+	if (event == kEventMouseDown && _currentMouseDownSpriteImmediate) {
+		_currentMouseDownSpriteImmediate = false;
+		queueEvent(queue, kEventMouseUp, targetId, pos);
+		_currentMouseDownSpriteImmediate = true;
+	}
+
 	if (oldQueueSize == queue.size()) {
 		debugC(9, kDebugEvents, "Lingo::queueEvent(%s): no event handler", _lingo->_eventHandlerTypes[event]);
 	}
 }
 
+bool Movie::flushInputEvents() {
+	bool result = false;
+	for (uint i = _inputEventQueue.size(); i; i--) {
+		const LingoEvent event = _inputEventQueue.pop();
+		if (event.eventId == _inputEventId) {	// Its other scripts still get it
+			_inputEventQueue.push(event);
+			continue;
+		}
+		switch (event.event) {
+		case kEventKeyUp:
+		case kEventKeyDown:
+		case kEventMouseUp:
+		case kEventMouseUpOutSide:
+		case kEventMouseDown:
+		case kEventRightMouseUp:
+		case kEventRightMouseDown:
+			result = true;
+			break;
+		default:
+			_inputEventQueue.push(event);
+		}
+	}
+	return result;
+}
+
 void Movie::queueInputEvent(LEvent event, int targetId, Common::Point pos) {
-	queueEvent(_inputEventQueue, event, targetId, pos);
+	Common::Queue<LingoEvent> queue;
+	queueEvent(queue, event, targetId, pos);
+	while (!queue.empty()) {
+		LingoEvent el = queue.pop();
+		el.key = _vm->_pressedKey;
+		el.keyCode = _vm->_pressedKeyCode;
+		_inputEventQueue.push(el);
+	}
 }
 
 
@@ -701,9 +816,22 @@ bool Movie::processInputEvent(LEvent event, int targetId, Common::Point pos) {
 }
 
 
-void Movie::processEvent(LEvent event, int targetId) {
+void Movie::sendCuePassed(const Datum &channel, int number, const Common::String &name) {
+	DatumArray args;
+	args.push_back(channel);
+	args.push_back(Datum(number));
+	args.push_back(Datum(name));
+	processEvent(kEventCuePassed, channel.type == INT ? channel.u.i : 0, &args);
+}
+
+void Movie::processEvent(LEvent event, int targetId, const DatumArray *args) {
 	Common::Queue<LingoEvent> queue;
 	queueEvent(queue, event, targetId);
+	for (uint i = queue.size(); args && i > 0; i--) {
+		LingoEvent el = queue.pop();
+		el.args = *args;
+		queue.push(el);
+	}
 
 	// Hold a reference across the dispatch: setCurrentWindow() below drops the
 	// one the engine held, and the handlers we are about to run can close the
@@ -723,7 +851,7 @@ void Movie::broadcastEvent(LEvent event) {
 	Common::Queue<LingoEvent> queue;
 
 	for (uint i = 1; i < _score->_channels.size(); i++) {
-		if (_score->_channels[i] && _score->_channels[i]->_sprite && _score->_channels[i]->_sprite->_behaviors.size()) {
+		if (_score->_channels[i] && _score->_channels[i]->_sprite) {
 			queueEvent(queue, event, i);
 		}
 	}
@@ -755,13 +883,25 @@ void Lingo::processEvents(Common::Queue<LingoEvent> &queue, bool isInputEvent) {
 
 	bool behavioursCompleted = false;
 
+	// Other events can be sent while a handler runs, for example endSprite by "go"
+	const bool prevPassEvent = _passEvent;
+	const bool prevPassCalled = _passCalled;
+	const int prevConsumedEventId = movie->_consumedEventId;
+
 	while (!queue.empty()) {
 		LingoEvent el = queue.pop();
 
 		if (sc->_playState == kPlayStopped && el.event != kEventStopMovie)
 			continue;
 
+		if (isInputEvent && (el.event == kEventKeyDown || el.event == kEventKeyUp)) {
+			_vm->_key = el.key;
+			_vm->_keyCode = el.keyCode;
+		}
+
 		// fetch the sprite ID, script ID to call, etc if not present.
+		// Scripts without a handler change the event to kEventGeneric
+		const LEvent queuedEvent = el.event;
 		movie->resolveScriptEvent(el);
 
 		// if this is the first event in the handler chain,
@@ -777,7 +917,7 @@ void Lingo::processEvents(Common::Queue<LingoEvent> &queue, bool isInputEvent) {
 			continue;
 		}
 
-		int lastEventId = movie->_lastEventId.getValOrDefault(el.event, 0);
+		int lastEventId = movie->_lastEventId.getValOrDefault(queuedEvent, 0);
 		if (lastEventId && lastEventId == el.eventId && !_passEvent) {
 			debugC(5, kDebugEvents, "Lingo::processEvents: swallowed event (%s, %s, %s, %d) because _passEvent was false",
 				_eventHandlerTypes[el.event], scriptType2str(el.scriptType), el.scriptId.asString().c_str(), el.channelId
@@ -785,21 +925,50 @@ void Lingo::processEvents(Common::Queue<LingoEvent> &queue, bool isInputEvent) {
 			continue;
 		}
 
+		const bool isBehavior = _vm->getVersion() >= 600 && el.eventHandlerSourceType == kSpriteHandler;
+		if (isBehavior && el.scriptInstance->getMethod(_eventHandlerTypes[el.event]).type == VOIDSYM)
+			continue;
+		if (!isBehavior && movie->_consumedEventId == el.eventId) {
+			debugC(5, kDebugEvents, "Lingo::processEvents: swallowed event (%s, %s, %s, %d) because a behavior handled it",
+				_eventHandlerTypes[el.event], scriptType2str(el.scriptType), el.scriptId.asString().c_str(), el.channelId
+			);
+			continue;
+		}
+
 		_passEvent = el.passByDefault;
+		_passCalled = false;
 
 		debugC(5, kDebugEvents, "Lingo::processEvents: starting event script (%s, %s, %s, %d)",
 			_eventHandlerTypes[el.event], scriptType2str(el.scriptType), el.scriptId.asString().c_str(), el.channelId
 		);
-		bool completed = processEvent(el.event, el.scriptType, el.scriptId, el.channelId, el.scriptInstance);
-		movie->_lastEventId[el.event] = el.eventId;
+		bool spriteFrameEvent = el.channelId && (el.event == kEventEnterFrame || el.event == kEventExitFrame);
+		Window *window = movie->getWindow();
+		bool prevSkipFrameAdvance = window->_skipFrameAdvance;
+		if (spriteFrameEvent)
+			window->_skipFrameAdvance = false;
+
+		if (isInputEvent)
+			movie->_inputEventId = el.eventId;
+		const uint prevSpriteNum = movie->_currentSpriteNum;
+		bool completed = processEvent(el.event, el.scriptType, el.scriptId, el.channelId, el.scriptInstance, &el.args);
+		movie->_lastEventId[queuedEvent] = el.eventId;
+		if (isBehavior && !_passCalled)
+			movie->_consumedEventId = el.eventId;
+
+		if (spriteFrameEvent) {
+			// Jumping to another frame skips the remaining behaviors of this sprite
+			if (window->_skipFrameAdvance)
+				_passEvent = false;
+			window->_skipFrameAdvance |= prevSkipFrameAdvance;
+		}
 
 		if (_vm->getVersion() >= 600) {
-			// Reset it for further event processing
-			g_director->getCurrentMovie()->_currentSpriteNum = 0;
+			// Reset it for further event processing, or for the script which caused this event
+			movie->_currentSpriteNum = prevSpriteNum;
 
 			// We need to execute all behaviours before deciding if we pass
 			// through or not
-			if (el.scriptType == kScoreScript && el.passByDefault == true) {
+			if (isBehavior && !queue.empty() && queue.front().eventId == el.eventId && queue.front().eventHandlerSourceType == kSpriteHandler) {
 				behavioursCompleted |= completed;
 				completed = true;
 			} else {
@@ -817,9 +986,15 @@ void Lingo::processEvents(Common::Queue<LingoEvent> &queue, bool isInputEvent) {
 		}
 
 	}
+
+	if (!isInputEvent) {
+		_passEvent = prevPassEvent;
+		_passCalled = prevPassCalled;
+		movie->_consumedEventId = prevConsumedEventId;
+	}
 }
 
-bool Lingo::processEvent(LEvent event, ScriptType st, CastMemberID scriptId, int channelId, AbstractObject *obj) {
+bool Lingo::processEvent(LEvent event, ScriptType st, CastMemberID scriptId, int channelId, AbstractObject *obj, const DatumArray *args) {
 	if (!_eventHandlerTypes.contains(event))
 		error("processEvent: Unknown event %d", event);
 
@@ -832,9 +1007,17 @@ bool Lingo::processEvent(LEvent event, ScriptType st, CastMemberID scriptId, int
 			state->currentScriptType = st;
 
 			g_director->getCurrentMovie()->_currentSpriteNum = channelId;
+			// The sound channels have this number since D7
+			if (event == kEventCuePassed && channelId == 0 && g_director->getVersion() >= 700)
+				g_director->getCurrentMovie()->_currentSpriteNum = -5;
+			// This can be called while another script is running, for example
+			// endSprite when it jumps to another frame
+			int frame = state->callstack.size();
 			push(Datum(obj));
-			LC::call(_eventHandlerTypes[event], 1, false);
-			bool res = execute();
+			for (uint i = 0; args && i < args->size(); i++)
+				push((*args)[i]);
+			LC::call(_eventHandlerTypes[event], 1 + (args ? args->size() : 0), false);
+			bool res = execute(frame);
 
 			if (_state == state) {
 				state->currentChannelId = prevChannelId;
@@ -866,6 +1049,8 @@ bool Lingo::processEvent(LEvent event, ScriptType st, CastMemberID scriptId, int
 			push(Datum(channelId));
 			nargs = 1;
 		}
+		for (uint i = 0; args && i < args->size(); i++, nargs++)
+			push((*args)[i]);
 
 		LC::call(script->_eventHandlers[event], nargs, false);
 		bool res = execute();
@@ -885,6 +1070,14 @@ bool Lingo::processEvent(LEvent event, ScriptType st, CastMemberID scriptId, int
  * Script Instances
  ***********************/
 
+// The frame script gets beginSprite and endSprite like the sprites do
+void Score::sendScriptChannelEvent(LEvent event) {
+	bool prevDis = _disableGoPlayUpdateStage;
+	_disableGoPlayUpdateStage = true;
+	_movie->processEvent(event, 0);
+	_disableGoPlayUpdateStage = prevDis;
+}
+
 void Score::killScriptInstances(int frameNum) {
 	if (_version < kFileVer600) // No-op for early Directors
 		return;
@@ -892,6 +1085,7 @@ void Score::killScriptInstances(int frameNum) {
 	if (frameNum < _currentFrame->_mainChannels.scriptSpriteInfo.startFrame ||
 	    frameNum > _currentFrame->_mainChannels.scriptSpriteInfo.endFrame) {
 		if (_scriptChannelScriptInstance.type == OBJECT) {
+			sendScriptChannelEvent(kEventEndSprite);
 			_scriptChannelScriptInstance = Datum();
 			debugC(1, kDebugLingoExec, "Score::killScriptInstances(): Killed script instances for script channel. frame %d [%d-%d]",
 				frameNum,
@@ -903,7 +1097,7 @@ void Score::killScriptInstances(int frameNum) {
 	for (int i = 0; i < (int)_channels.size(); i++) {
 		Channel *channel = _channels[i];
 
-		if (channel->_scriptInstanceList.size() == 0)
+		if (channel->_scriptInstanceList.isVoid())
 			continue;
 
 		if (frameNum < channel->_startFrame || frameNum > channel->_endFrame) {
@@ -912,7 +1106,8 @@ void Score::killScriptInstances(int frameNum) {
 			_movie->processEvent(kEventEndSprite, i);
 			_disableGoPlayUpdateStage = prevDis;
 
-			channel->_scriptInstanceList.clear();
+			channel->_scriptInstanceList = Datum();
+			channel->_isImpliedActive = false;
 			channel->_sprite->_behaviors.clear();
 			debugC(1, kDebugLingoExec, "Score::killScriptInstances(): Killed script instances for channel %d. frame %d [%d-%d]",
 					i + 1, frameNum, channel->_startFrame, channel->_endFrame);
@@ -922,7 +1117,39 @@ void Score::killScriptInstances(int frameNum) {
 	}
 }
 
-Datum Score::createScriptInstance(BehaviorElement *behavior) {
+// Since Director 7 the script does not need to declare the property
+static void setBehaviorProp(Datum &instance, const Common::String &name, const Datum &value) {
+	if (g_director->getVersion() >= 700)
+		static_cast<ScriptContext *>(instance.u.obj)->addProp(name, value);
+	else
+		instance.u.obj->setProp(name, value);
+}
+
+// Behaviors in the list of a sprite which do not have the number of a sprite yet get it
+void Score::updateBehaviorSpriteNums(const Datum &list) {
+	if (g_director->getVersion() < 800 || list.type != ARRAY)
+		return;
+
+	for (uint i = 0; i < _channels.size(); i++) {
+		const Datum &instances = _channels[i]->_scriptInstanceList;
+		if (instances.type != ARRAY || instances.u.farr != list.u.farr)
+			continue;
+		for (auto &it : list.u.farr->arr) {
+			if (it.type != OBJECT || it.u.obj->getObjType() != kScriptObj)
+				continue;
+			// A declared property which was never set stays empty
+			ScriptContext *behavior = static_cast<ScriptContext *>(it.u.obj);
+			const Datum number = behavior->hasProp("spriteNum") ? behavior->getProp("spriteNum") : Datum(0);
+			if (number.type == INT && !number.u.i)
+				behavior->addProp("spriteNum", Datum(i ? (int)i : -5));
+		}
+	}
+}
+
+Datum Score::createScriptInstance(BehaviorElement *element, int channelId) {
+	// The new handler can record the score, which replaces the frame with the behavior
+	const BehaviorElement copy = *element, *behavior = &copy;
+
 	// Instantiate the behavior
 	ScriptContext *scr = _movie->getScriptContext(kScoreScript, behavior->memberID);
 
@@ -932,11 +1159,27 @@ Datum Score::createScriptInstance(BehaviorElement *behavior) {
 		return Datum();
 	}
 
-	g_lingo->push(scr);
-	LC::call("new", 1, true);
-	Datum instance = g_lingo->pop();
+	// The script channel has the number -5
+	const Datum spriteNum(channelId ? channelId : -5);
+	Datum instance;
+	if (scr->getMethod("new").type == HANDLER) {
+		// The handler has to finish before the behavior gets its parameters.
+		// What it returns does not matter.
+		instance = scr->clone();
+		setBehaviorProp(instance, "spriteNum", spriteNum);
+		int frame = g_lingo->_state->callstack.size();
+		g_lingo->push(instance);
+		LC::call(instance.u.obj->getMethod("new"), 1, false);
+		g_lingo->execute(frame);
+	} else {
+		g_lingo->push(scr);
+		LC::call("new", 1, true);
+		instance = g_lingo->pop();
+		if (instance.type == OBJECT && instance.u.obj->getObjType() == kScriptObj)
+			setBehaviorProp(instance, "spriteNum", spriteNum);
+	}
 
-	if (instance.type != OBJECT) {
+	if (instance.type != OBJECT || instance.u.obj->getObjType() != kScriptObj) {
 		warning("Score::createScriptInstance(): Could not instantiate behavior %s", behavior->toString().c_str());
 		return Datum();
 	}
@@ -947,16 +1190,18 @@ Datum Score::createScriptInstance(BehaviorElement *behavior) {
 	if (behavior->initializerIndex == 0)
 		return instance;
 
-	// Evaluate the params
+	// Evaluate the params. A handler which is waiting must not go on meanwhile
+	const int frame = g_lingo->_state->callstack.size();
+	const uint stackSize = g_lingo->_state->stack.size();
 	g_lingo->push(behavior->initializerParams);
 	LB::b_value(1);
-	g_lingo->execute();
+	g_lingo->execute(frame);
 
 	if (debugChannelSet(5, kDebugLingoExec)) {
 		g_lingo->printStack("  Parsed behavior parameters: ", 0);
 	}
 
-	if (g_lingo->_state->stack.size() == 0) {
+	if (g_lingo->_state->stack.size() <= stackSize) {
 		warning("Score::createScriptInstance(): Could not evaluate initializer params '%s' for behavior %s",
 			behavior->initializerParams.c_str(), behavior->toString().c_str());
 		return instance;
@@ -976,14 +1221,14 @@ Datum Score::createScriptInstance(BehaviorElement *behavior) {
 		Datum key = proplist.u.parr->arr[k].p;
 		Datum val = proplist.u.parr->arr[k].v;
 
-		instance.u.obj->setProp(key.asString(), val);
+		setBehaviorProp(instance, key.asString(), val);
 	}
 
 	return instance;
 }
 
 
-void Score::createScriptInstances(int frameNum) {
+void Score::createScriptInstances(int frameNum, bool isNewFrame) {
 	if (_version < kFileVer600) // No-op for early Directors
 		return;
 
@@ -996,9 +1241,19 @@ void Score::createScriptInstances(int frameNum) {
 				debugC(1, kDebugLingoExec, "Score::createScriptInstances(): Creating script instances for script channel, frames [%d-%d]",
 					_currentFrame->_mainChannels.scriptSpriteInfo.startFrame,
 					_currentFrame->_mainChannels.scriptSpriteInfo.endFrame);
-				_scriptChannelScriptInstance = createScriptInstance(&_currentFrame->_mainChannels.behaviors[0]);
+				_updatesSprites++;
+				_scriptChannelScriptInstance = createScriptInstance(&_currentFrame->_mainChannels.behaviors[0], 0);
+				if (_scriptChannelScriptInstance.type == OBJECT)
+					sendScriptChannelEvent(kEventBeginSprite);
+				_updatesSprites--;
 			}
 		}
+	}
+
+	// From D7 on the frame script still gets the places of the last frame when it begins
+	if (isNewFrame && _version >= kFileVer700) {
+		for (auto &it : _channels)
+			it->updateDrawnBbox();
 	}
 
 	for (int i = 0; i < (int)_channels.size(); i++) {
@@ -1010,7 +1265,7 @@ void Score::createScriptInstances(int frameNum) {
 			continue;
 
 		// We create scriptInstance only for new sprites
-		if (channel->_scriptInstanceList.size() != 0)
+		if (!channel->_scriptInstanceList.isVoid())
 			continue;
 
 		// No behaviors, nothing to do
@@ -1020,8 +1275,12 @@ void Score::createScriptInstances(int frameNum) {
 		debugC(1, kDebugLingoExec, "Score::createScriptInstances(): Creating script instances for channel %d, %d behaviors, frames [%d-%d]",
 			i + 1, sprite->_behaviors.size(), channel->_startFrame, channel->_endFrame);
 
+		channel->_scriptInstanceList.type = ARRAY;
+		channel->_scriptInstanceList.u.farr = new FArray;
+
+		_updatesSprites++;
 		for (uint j = 0; j < sprite->_behaviors.size(); j++) {
-			Datum instance = createScriptInstance(&sprite->_behaviors[j]);
+			Datum instance = createScriptInstance(&sprite->_behaviors[j], i);
 
 			if (instance.type != OBJECT) {
 				if (!instance.isVoid())
@@ -1030,13 +1289,15 @@ void Score::createScriptInstances(int frameNum) {
 				continue;
 			}
 
-			channel->_scriptInstanceList.push_back(instance);
+			if (channel->_scriptInstanceList.type == ARRAY)
+				channel->_scriptInstanceList.u.farr->arr.push_back(instance);
 		}
 
 		bool prevDis = _disableGoPlayUpdateStage;
 		_disableGoPlayUpdateStage = true;
 		_movie->processEvent(kEventBeginSprite, i);
 		_disableGoPlayUpdateStage = prevDis;
+		_updatesSprites--;
 	}
 }
 

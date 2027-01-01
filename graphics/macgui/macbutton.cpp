@@ -61,6 +61,28 @@ void MacButton::init() {
 	_composeSurface->clear(_bgcolor);
 }
 
+// The right and bottom edges belong to the button. No pixel is drawn twice, as it can be inverted.
+void MacButton::drawPushButton(const Common::Rect &r, uint32 color, bool filled, MacPlotData *pd) {
+	// The first pixels of QuickDraw's round corners with a diameter of 10 and 12
+	static const int kCornerRows = 5;
+	static const int corners[2][kCornerRows] = { { 3, 1, 1, 0, 0 }, { 4, 2, 1, 1, 0 } };
+	const int *corner = corners[_isOldStyle ? 1 : 0];
+
+	Primitives &primitives = _wm->getDrawPrimitives();
+	for (int y = r.top; y <= r.bottom; y++) {
+		const int row = MIN(y - r.top, r.bottom - y);
+		const int start = row < kCornerRows ? corner[row] : 0;
+		if (filled || row == 0) {
+			primitives.drawHLine(r.left + start, r.right - start, y, color, pd);
+		} else {
+			// Up to the start of the row above, so that the line has no gaps
+			const int end = row < kCornerRows ? MAX(start, corner[row - 1] - 1) : 0;
+			primitives.drawHLine(r.left + start, r.left + end, y, color, pd);
+			primitives.drawHLine(r.right - end, r.right - start, y, color, pd);
+		}
+	}
+}
+
 void MacButton::setActive(bool active) {
 	if (active == _active)
 		return;
@@ -78,24 +100,30 @@ void MacButton::invertOuter() {
 
 	switch (_buttonType) {
 	case kCheckBox: {
-		Common::Rect c = Common::Rect(r.left + 1, r.top + 3, r.left + 9, r.top + 11);
+		Common::Rect c = Common::Rect(r.left + 1, r.top + 3, r.left + 10, r.top + 12);
 		primitives.drawRect1(c, _wm->_colorWhite, &_pd);
 		break;
 	}
 	case kRound:
-		primitives.drawRoundRect1(r, 4, _wm->_colorWhite, true, &_pd);
+		// VideoWorks keeps the frame
+		if (_isOldStyle)
+			r.grow(-1);
+		drawPushButton(r, _wm->_colorWhite, true, &_pd);
 		break;
 	case kRadio:
 		primitives.drawEllipse(r.left + 1, r.top + 3, r.left + 10, r.top + 12, _wm->_colorWhite, false, &_pd);
+		// Together with the frame it is a ring of two pixels without gaps
+		primitives.drawPoint(r.left + 2, r.top + 4, _wm->_colorWhite, &_pd);
+		primitives.drawPoint(r.left + 9, r.top + 4, _wm->_colorWhite, &_pd);
+		primitives.drawPoint(r.left + 2, r.top + 11, _wm->_colorWhite, &_pd);
+		primitives.drawPoint(r.left + 9, r.top + 11, _wm->_colorWhite, &_pd);
 		break;
 	}
 }
 
 void MacButton::setCheckBoxType(int type) {
-	if (_checkBoxType == type)
-		return;
+	// Boxes on the screen keep their look until they are drawn the next time
 	_checkBoxType = type;
-	_contentIsDirty = true;
 }
 
 void MacButton::invertInner() {
@@ -108,16 +136,15 @@ void MacButton::invertInner() {
 	case kCheckBox:
 		switch (_checkBoxType) {
 		case kCBNormal:
-			primitives.drawLine(r.left + 1, r.top + 3, r.left + 9, r.top + 11, _wm->_colorWhite, &_pd);
-			primitives.drawLine(r.left + 1, r.top + 11, r.left + 9, r.top + 3, _wm->_colorWhite, &_pd);
-			primitives.drawPoint(5, 7, _wm->_colorWhite, &_pd);
+			primitives.drawLine(r.left + 1, r.top + 3, r.left + 10, r.top + 12, _wm->_colorWhite, &_pd);
+			primitives.drawLine(r.left + 1, r.top + 12, r.left + 10, r.top + 3, _wm->_colorWhite, &_pd);
 			break;
 		case kCBInsetBlack:
-			checkbox = Common::Rect(r.left + 2, r.top + 4, r.left + 2 + 6, r.top + 4 + 6);
+			checkbox = Common::Rect(r.left + 2, r.top + 4, r.left + 2 + 7, r.top + 4 + 7);
 			primitives.drawFilledRect1(checkbox, _wm->_colorWhite, &_pd);
 			break;
 		case kCBFilledBlack:
-			checkbox = Common::Rect(r.left + 1, r.top + 3, r.left + 1 + 8, r.top + 3 + 8);
+			checkbox = Common::Rect(r.left + 1, r.top + 3, r.left + 1 + 9, r.top + 3 + 9);
 			primitives.drawFilledRect1(checkbox, _wm->_colorWhite, &_pd);
 			break;
 		}
@@ -125,7 +152,11 @@ void MacButton::invertInner() {
 	case kRound:
 		break;
 	case kRadio:
-		primitives.drawEllipse(r.left + 3, r.top + 5, r.left + 8, r.top + 10, 0, true, &_pd);
+		// An oval of 6x6, each pixel is inverted once
+		for (int y = 0; y < 6; y++) {
+			const int inset = y == 0 || y == 5 ? 1 : 0;
+			primitives.drawHLine(r.left + 3 + inset, r.left + 8 - inset, r.top + 5 + y, 0, &_pd);
+		}
 		break;
 	}
 }
@@ -135,6 +166,25 @@ void MacButton::setHilite(bool hilite) {
 		return;
 	_invertInner = hilite;
 	_contentIsDirty = true;
+}
+
+ManagedSurface *MacButton::getOutlineMask() {
+	if (_buttonType != kRound)
+		return nullptr;
+
+	if (_outlineMask.w != _dims.width() || _outlineMask.h != _dims.height()) {
+		// The primitives draw in the format of the window manager only
+		ManagedSurface shape(_dims.width(), _dims.height(), _wm->_pixelformat);
+		shape.clear(_wm->_colorWhite);
+		MacPlotData pd(&shape, nullptr, &_wm->getPatterns(), 1, 0, 0, {1, 1}, 0);
+		drawPushButton(Common::Rect(_dims.width() - 1, _dims.height() - 1), _wm->_colorBlack, true, &pd);
+
+		_outlineMask.create(_dims.width(), _dims.height(), PixelFormat::createFormatCLUT8());
+		for (int y = 0; y < shape.h; y++)
+			for (int x = 0; x < shape.w; x++)
+				_outlineMask.setPixel(x, y, shape.getPixel(x, y) == _wm->_colorWhite ? 0 : 0xff);
+	}
+	return &_outlineMask;
 }
 
 bool MacButton::draw(bool forceRedraw) {
@@ -149,12 +199,12 @@ bool MacButton::draw(bool forceRedraw) {
 
 	switch (_buttonType) {
 	case kCheckBox: {
-		Common::Rect c = Common::Rect(r.left, r.top + 2, r.left + 10, r.top + 2 + 10);
+		Common::Rect c = Common::Rect(r.left, r.top + 2, r.left + 11, r.top + 2 + 11);
 		primitives.drawRect1(c, _wm->_colorBlack, &pd);
 		break;
 	}
 	case kRound:
-		primitives.drawRoundRect1(r, 4, _wm->_colorBlack, false, &pd);
+		drawPushButton(r, _wm->_colorBlack, false, &pd);
 		break;
 	case kRadio:
 		primitives.drawEllipse(r.left, r.top + 2, r.left + 11, r.top + 13, _wm->_colorBlack, false, &pd);
@@ -213,6 +263,7 @@ bool MacButton::processEvent(Common::Event &event) {
 			warning("MacButton::processEvent can not handle checkBoxAccess with type %d", _checkBoxAccess);
 			break;
 		}
+		_contentIsDirty = true;
 
 		_wm->_hilitingWidget = false;
 		break;

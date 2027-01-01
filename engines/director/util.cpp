@@ -19,6 +19,7 @@
  *
  */
 
+#include "common/events.h"
 #include "common/file.h"
 #include "common/keyboard.h"
 #include "common/macresman.h"
@@ -32,10 +33,13 @@
 #include "common/compression/deflate.h"
 
 #include "director/types.h"
+#include "graphics/macgui/macmenu.h"
 #include "graphics/macgui/macwindowmanager.h"
 #include "gui/filebrowser-dialog.h"
+#include "gui/message.h"
 
 #include "director/director.h"
+#include "director/archive.h"
 #include "director/movie.h"
 #include "director/lingo/lingo.h"
 
@@ -119,13 +123,13 @@ static const struct MacKeyCodeMapping {
 	{ Common::KEYCODE_SLASH,		44 },
 	{ Common::KEYCODE_RSHIFT,		56 },
 
-	{ Common::KEYCODE_LCTRL,		54 }, // control
+	{ Common::KEYCODE_LCTRL,		59 }, // control
 	{ Common::KEYCODE_LALT,			58 }, // option
 	{ Common::KEYCODE_LSUPER,		55 }, // command
 	{ Common::KEYCODE_SPACE,		49 },
 	{ Common::KEYCODE_RSUPER,		55 }, // command
 	{ Common::KEYCODE_RALT,			58 }, // option
-	{ Common::KEYCODE_RCTRL,		54 }, // control
+	{ Common::KEYCODE_RCTRL,		59 }, // control
 
 	{ Common::KEYCODE_LEFT,			123 },
 	{ Common::KEYCODE_RIGHT,		124 },
@@ -279,6 +283,104 @@ static const struct WinKeyCodeMapping {
 
 	{ Common::KEYCODE_INVALID,		0 }
 };
+
+static const WinKeyCodeMapping moreWinKeyCodes[] = {
+	{ Common::KEYCODE_LSHIFT,		0x10 },
+	{ Common::KEYCODE_RSHIFT,		0x10 },
+	{ Common::KEYCODE_LCTRL,		0x11 },
+	{ Common::KEYCODE_RCTRL,		0x11 },
+	{ Common::KEYCODE_LALT,			0x12 },
+	{ Common::KEYCODE_RALT,			0x12 },
+	{ Common::KEYCODE_ESCAPE,		0x1B },
+	{ Common::KEYCODE_KP_ENTER,		0x0D },
+	{ Common::KEYCODE_PRINT,		0x2C },
+	{ Common::KEYCODE_LSUPER,		0x5B },
+	{ Common::KEYCODE_RSUPER,		0x5C },
+	{ Common::KEYCODE_KP_PERIOD,	0x6E },
+	{ Common::KEYCODE_LSHIFT,		0xA0 },
+	{ Common::KEYCODE_RSHIFT,		0xA1 },
+	{ Common::KEYCODE_LCTRL,		0xA2 },
+	{ Common::KEYCODE_RCTRL,		0xA3 },
+	{ Common::KEYCODE_LALT,			0xA4 },
+	{ Common::KEYCODE_RALT,			0xA5 },
+	{ Common::KEYCODE_SEMICOLON,	0xBA },
+	{ Common::KEYCODE_EQUALS,		0xBB },
+	{ Common::KEYCODE_COMMA,		0xBC },
+	{ Common::KEYCODE_MINUS,		0xBD },
+	{ Common::KEYCODE_PERIOD,		0xBE },
+	{ Common::KEYCODE_SLASH,		0xBF },
+	{ Common::KEYCODE_BACKQUOTE,	0xC0 },
+	{ Common::KEYCODE_LEFTBRACKET,	0xDB },
+	{ Common::KEYCODE_BACKSLASH,	0xDC },
+	{ Common::KEYCODE_RIGHTBRACKET,	0xDD },
+	{ Common::KEYCODE_QUOTE,		0xDE },
+
+	{ Common::KEYCODE_INVALID,		0 }
+};
+
+static Common::Array<Common::KeyCode> getKeysOfWindows(int vkCode) {
+	Common::Array<Common::KeyCode> keys;
+	for (const WinKeyCodeMapping *k = moreWinKeyCodes; k->win; k++)
+		if (k->win == vkCode)
+			keys.push_back(k->scummvm);
+	for (const WinKeyCodeMapping *k = WinkeyCodeMappings; k->win; k++)
+		if (k->win == vkCode)
+			keys.push_back(k->scummvm);
+	return keys;
+}
+
+bool isWindowsKeyDown(int vkCode) {
+	const uint buttons = g_system->getEventManager()->getButtonState();
+	if (vkCode == 1 || vkCode == 2)
+		return buttons & (vkCode == 1 ? Common::EventManager::LBUTTON : Common::EventManager::RBUTTON);
+	for (auto &key : getKeysOfWindows(vkCode))
+		if (g_director->_pressedKeys.contains(key))
+			return true;
+	return false;
+}
+
+void injectWindowsKey(int vkCode, bool down) {
+	const Common::Array<Common::KeyCode> keys = getKeysOfWindows(vkCode);
+	if (keys.empty()) {
+		warning("injectWindowsKey: Unknown key %d", vkCode);
+		return;
+	}
+	Common::Event event;
+	event.type = down ? Common::EVENT_KEYDOWN : Common::EVENT_KEYUP;
+	event.kbd.keycode = keys[0];
+	event.kbd.ascii = keys[0] < 0x80 ? keys[0] : 0;
+	g_director->_injectedEvents.push_back(event);
+}
+
+void injectMouse(Common::EventType type) {
+	Common::Event event;
+	event.type = type;
+	event.mouse = g_system->getEventManager()->getMousePos();
+	g_director->_injectedEvents.push_back(event);
+}
+
+bool getDisplayMode(uint number, int &width, int &height, int &depth) {
+	static const int sizes[][2] = { { 640, 480 }, { 800, 600 }, { 1024, 768 }, { 1280, 720 }, { 1280, 960 },
+		{ 1280, 1024 }, { 1600, 1200 }, { 1920, 1080 } };
+	static const int depths[] = { 8, 16, 32 };
+	if (number >= ARRAYSIZE(sizes) * ARRAYSIZE(depths))
+		return false;
+	width = sizes[number / ARRAYSIZE(depths)][0];
+	height = sizes[number / ARRAYSIZE(depths)][1];
+	depth = depths[number % ARRAYSIZE(depths)];
+	return true;
+}
+
+uint showMessageBox(const Common::String &message, const Common::StringArray &buttons) {
+	Common::U32StringArray others;
+	for (uint i = 1; i < buttons.size(); i++)
+		others.push_back(buttons[i].decode());
+
+	g_director->_wm->clearHandlingWidgets();
+	GUI::MessageDialog dialog(message.decode(), buttons[0].decode(), others);
+	const uint clicked = dialog.runModal() - GUI::kMessageAlt + 1;
+	return clicked < buttons.size() ? clicked : 0;
+}
 
 void DirectorEngine::loadKeyCodes() {
 	if ((g_director->getPlatform() == Common::kPlatformWindows) && (g_director->getVersion() < 400)) {
@@ -867,6 +969,72 @@ Common::Path findAbsolutePath(const Common::String &path, bool directory, const 
 	return result;
 }
 
+Common::StringArray listFolder(const Common::String &folder, Common::FSNode::ListMode mode) {
+	Common::Path path = findAbsolutePath(folder, true);
+	// for directory, we either return the correct path, which we can access recursively.
+	// or we get a wrong path, which will lead us to a non-exist file node
+
+	Common::StringArray directory_list = path.splitComponents();
+	Common::FSNode d = Common::FSNode(*g_director->getGameDataDir());
+	for (auto &it : directory_list) {
+		d = d.getChild(it);
+		if (!d.exists())
+			break;
+	}
+
+	Common::StringArray fileNameList;
+
+	// Update the game quirks archive in case our save state has changed.
+	// This is necessary because we may save a game and then try to open a game in the same session.
+	g_director->gameQuirks(g_director->getGameId(), g_director->getPlatform());
+
+	// First, mix in any files injected from the quirks
+	Common::Archive *cache = SearchMan.getArchive(kQuirksCacheArchive);
+	if (cache && mode != Common::FSNode::kListDirectoriesOnly) {
+		Common::ArchiveMemberList files;
+
+		cache->listMatchingMembers(files, path.append(path.empty() ? "*" : "/*", '/'), true);
+
+		for (auto &fi : files) {
+			fileNameList.push_back(Common::lastPathComponent(fi->getName(), '/'));
+		}
+	}
+
+	Common::Archive *saved = SearchMan.getArchive(kSavedFilesArchive);
+	if (saved && mode != Common::FSNode::kListDirectoriesOnly) {
+		Common::ArchiveMemberList files;
+
+		saved->listMatchingMembers(files, path.append(path.empty() ? "*" : "/*", '/'), true);
+
+		for (auto &fi : files) {
+			fileNameList.push_back(Common::lastPathComponent(fi->getName(), '/'));
+		}
+	}
+
+	// Next, mix in files from the game filesystem (if they exist)
+	if (d.exists()) {
+		Common::FSList f;
+		if (!d.getChildren(f, mode)) {
+			warning("Cannot access directory %s", path.toString(Common::Path::kNativeSeparator).c_str());
+		} else {
+			for (uint i = 0; i < f.size(); i++)
+				fileNameList.push_back(f[i].getName());
+		}
+	}
+
+	// Sort files alphabetically
+	Common::sort(fileNameList.begin(), fileNameList.end());
+
+	for (uint i = 1; i < fileNameList.size();) {
+		if (fileNameList[i].equalsIgnoreCase(fileNameList[i - 1]))
+			fileNameList.remove_at(i);
+		else
+			i++;
+	}
+
+	return fileNameList;
+}
+
 Common::Path findPath(const Common::Path &path, bool currentFolder, bool searchPaths, bool directory, const char **exts) {
 	return findPath(path.toString(g_director->_dirSeparator), currentFolder, searchPaths, directory, exts);
 }
@@ -1022,6 +1190,17 @@ Common::String savePrefix() {
 	return g_director->getTargetName() + '-';
 }
 
+// The name of a file without its folders, for the saved games. It must not get out of their folder on any system.
+Common::String getSavedFileName(const Common::String &path) {
+	Common::String name = lastPathComponent(path, g_director->_dirSeparator);
+	// Windows takes slashes too, and drives can come without a separator
+	if (g_director->_dirSeparator == '\\')
+		name = lastPathComponent(lastPathComponent(name, '/'), ':');
+	for (uint i = 0; i < name.size(); i++)
+		if (name[i] == '/' || name[i] == '\\' || name[i] == ':')
+			name.setChar('_', i);
+	return name == "." || name == ".." ? Common::String() : name;
+}
 
 bool hasExtension(Common::String filename) {
 	uint len = filename.size();
@@ -1227,16 +1406,17 @@ void RandomState::setSeed(uint32 seed, bool runInit) {
 		seed = ConfMan.getInt("random_seed");
 	}
 
-	_seed = seed ? seed : 1;
+	_seed = seed || g_director->getVersion() < 700 ? seed : 1;
+	_state = _seed;
 }
 
 int32 RandomState::getRandom(int32 range) {
 	int32 res;
 
-	if (_seed == 0)
+	if (_mask == 0)
 		init(32);
 
-	res = perlin(genNextRandom() * 71);
+	res = g_director->getVersion() < 700 ? getOldRandom() : perlin(genNextRandom() * 71);
 
 	if (range > 0)
 		res = ((res & 0x7fffffff) % range);
@@ -1270,6 +1450,30 @@ int32 RandomState::genNextRandom() {
 		_seed >>= 1;
 
 	return _seed;
+}
+
+// Two numbers of the C library of that platform, before Director 4 of the Mac itself
+int32 RandomState::getOldRandom() {
+	if (g_director->getVersion() < 400) {
+		uint32 result = 0;
+		_state %= 0x7fffffff;
+		for (int i = 0; i < 2; i++) {
+			_state = (uint32)((uint64)MAX<uint32>(_state, 1) * 16807 % 0x7fffffff);
+			result = result << 16 | (_state & 0xffff);
+		}
+		// Director 3 mixes the lower half with the ticks. Here the seed comes from the time
+		return (int32)result;
+	}
+
+	const bool isMac = g_director->getPlatform() == Common::kPlatformMacintosh;
+	int32 part[2];
+	for (int i = 0; i < 2; i++) {
+		_state = isMac ? _state * 1103515245 + 12345 : _state * 214013 + 2531011;
+		part[i] = (_state >> 16) & 0x7fff;
+	}
+	if (isMac && g_director->getVersion() >= 500)
+		return part[1] << 15 | part[0];
+	return part[0] << 15 | part[1];
 }
 
 int32 RandomState::perlin(int32 val) {
@@ -1311,6 +1515,42 @@ Common::SeekableReadStreamEndian *readZlibData(Common::SeekableReadStream &strea
 	*outLen = static_cast<uint32>(outLenUL);
 	free(in);
 	return new Common::MemoryReadStreamEndian(out, *outLen, bigEndian, DisposeAfterUse::YES);
+}
+
+static const struct {
+	const char *name;
+	PaletteType type;
+} paletteNames[] = {
+	{ "systemMac", kClutSystemMac },
+	{ "systemWinDir4", kClutSystemWin },
+	{ "systemWin", kClutSystemWinD5 },
+	{ "grayscale", kClutGrayscale },
+	{ "metallic", kClutMetallic },
+	{ "NTSC", kClutNTSC },
+	{ "pastels", kClutPastels },
+	{ "rainbow", kClutRainbow },
+	{ "vivid", kClutVivid },
+	{ "web216", kClutWeb216 },
+	{ "vga", kClutVGA }
+};
+
+void getPaletteBySymbol(const Common::String &name, CastMemberID &id) {
+	for (auto &it : paletteNames)
+		if (name.equalsIgnoreCase(it.name))
+			id = CastMemberID(it.type, -1);
+}
+
+Datum getPaletteRef(const CastMemberID &id) {
+	if (id.castLib > 0)
+		return Datum(id);
+	Datum d;
+	for (auto &it : paletteNames) {
+		if (id == CastMemberID(it.type, -1)) {
+			d = Datum(it.name);
+			d.type = SYMBOL;
+		}
+	}
+	return d;
 }
 
 uint16 humanVersion(uint16 ver) {
@@ -1358,6 +1598,20 @@ Common::Platform platformFromID(uint16 id) {
 	return Common::kPlatformUnknown;
 }
 
+void loadMenuIcon(Graphics::MacMenuItem *item) {
+	item->icon.clear();
+	for (auto &it : g_director->_allOpenResFiles) {
+		Common::SharedPtr<Archive> archive = g_director->_allSeenResFiles.getValOrDefault(it);
+		if (!archive || !archive->hasResource(MKTAG('I', 'C', 'O', 'N'), item->iconId))
+			continue;
+		Common::ScopedPtr<Common::SeekableReadStreamEndian> stream(archive->getResource(MKTAG('I', 'C', 'O', 'N'), item->iconId));
+		for (int i = 0; i < 32; i++)
+			item->icon.push_back(stream->readUint32BE());
+		return;
+	}
+	warning("loadMenuIcon(): There is no icon %d", item->iconId);
+}
+
 bool isButtonSprite(SpriteType spriteType) {
 	return spriteType == kButtonSprite || spriteType == kCheckboxSprite || spriteType == kRadioButtonSprite;
 }
@@ -1385,6 +1639,9 @@ Common::CodePage detectFontEncoding(Common::Platform platform, uint16 fontId) {
 }
 
 int charToNum(Common::u32char_type_t ch) {
+	if (ch < 0x80 || g_director->getVersion() >= 1100)	// Same in all encodings, D11 and later use Unicode
+		return ch;
+
 	Common::String encodedCh = Common::U32String(ch).encode(g_director->getPlatformEncoding());
 	int res = 0;
 	while (encodedCh.size()) {
@@ -1395,10 +1652,18 @@ int charToNum(Common::u32char_type_t ch) {
 }
 
 Common::u32char_type_t numToChar(int num) {
+	// Director uses only the lowest bits
+	if (g_director->getVersion() >= 1100)
+		return num & 0xFFFF;
+
+	uint32 code = num & (g_director->getLanguage() == Common::JA_JPN ? 0xFFFF : 0xFF);
+	if (!code)
+		return 0;
+
 	Common::String encodedCh;
-	while (num) {
-		encodedCh.insertChar((char)(num & 0xFF), 0);
-		num >>= 8;
+	while (code) {
+		encodedCh.insertChar((char)(code & 0xFF), 0);
+		code >>= 8;
 	}
 	Common::U32String str = encodedCh.decode(g_director->getPlatformEncoding());
 	return str.lastChar();
@@ -1718,6 +1983,29 @@ const byte equalityTableD5win[256] = {
 
 
 //
+// Director 5, 6, 7, 8 Mac, MacRoman encoding
+//
+
+const byte equalityTableD5mac[256] = {
+	0x0, 0x1, 0x2, 0x3, 0x4, 0x5, 0x6, 0x7, 0x8, 0x9, 0xa, 0xb, 0xc, 0xd, 0xe, 0xf,
+	0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17, 0x18, 0x19, 0x1a, 0x1b, 0x1c, 0x1d, 0x1e, 0x1f,
+	0x20, 0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x27, 0x28, 0x29, 0x2a, 0x2b, 0x2c, 0x2d, 0x2e, 0x2f,
+	0x30, 0x31, 0x32, 0x33, 0x34, 0x35, 0x36, 0x37, 0x38, 0x39, 0x3a, 0x3b, 0x3c, 0x3d, 0x3e, 0x3f,
+	0x40, 0x41, 0x42, 0x43, 0x44, 0x45, 0x46, 0x47, 0x48, 0x49, 0x4a, 0x4b, 0x4c, 0x4d, 0x4e, 0x4f,
+	0x50, 0x51, 0x52, 0x53, 0x54, 0x55, 0x56, 0x57, 0x58, 0x59, 0x5a, 0x5b, 0x5c, 0x5d, 0x5e, 0x5f,
+	0x60, 0x41, 0x42, 0x43, 0x44, 0x45, 0x46, 0x47, 0x48, 0x49, 0x4a, 0x4b, 0x4c, 0x4d, 0x4e, 0x4f,
+	0x50, 0x51, 0x52, 0x53, 0x54, 0x55, 0x56, 0x57, 0x58, 0x59, 0x5a, 0x7b, 0x7c, 0x7d, 0x7e, 0x7f,
+	0x80, 0x81, 0x82, 0x83, 0x84, 0x85, 0x86, 0x87, 0x88, 0x89, 0x80, 0x8b, 0x81, 0x82, 0x83, 0x8f,
+	0x90, 0x91, 0x92, 0x93, 0x94, 0x95, 0x84, 0x97, 0x98, 0x99, 0x85, 0x9b, 0x9c, 0x9d, 0x9e, 0x86,
+	0xa0, 0xa1, 0xa2, 0xa3, 0xa4, 0xa5, 0xa6, 0xa7, 0xa8, 0xa9, 0xaa, 0xab, 0xac, 0xad, 0xae, 0xaf,
+	0xb0, 0xb1, 0xb2, 0xb3, 0xb4, 0xb5, 0xb6, 0xb7, 0xb8, 0xb9, 0xba, 0xbb, 0xbc, 0xbd, 0xae, 0xaf,
+	0xc0, 0xc1, 0xc2, 0xc3, 0xc4, 0xc5, 0xc6, 0xc7, 0xc8, 0xc9, 0xca, 0x88, 0x8b, 0x9b, 0xce, 0xce,
+	0xd0, 0xd1, 0xd2, 0xd3, 0xd4, 0xd5, 0xd6, 0xd7, 0xd8, 0xd8, 0xda, 0xdb, 0xdc, 0xdd, 0xde, 0xdf,
+	0xe0, 0xe1, 0xe2, 0xe3, 0xe4, 0x89, 0x90, 0x87, 0x91, 0x8f, 0x92, 0x94, 0x95, 0x93, 0x97, 0x99,
+	0xf0, 0x98, 0x9c, 0x9e, 0x9d, 0xf5, 0xf6, 0xf7, 0xf8, 0xf9, 0xfa, 0xfb, 0xfc, 0xfd, 0xfe, 0xff,
+};
+
+//
 // Director 6, 7, 8 Win, cp1252 encoding
 //
 
@@ -1791,7 +2079,7 @@ const byte equalityTableD3macJa[256] = {
 static int getCharOrder(Common::u32char_type_t ch) {
 	int num = charToNum(ch);
 
-	if (num > 255)
+	if (num > 255 || g_director->getVersion() >= 1100)
 		return num;
 
 	Common::Platform pl = g_director->getPlatform();
@@ -1819,33 +2107,102 @@ static int getCharOrder(Common::u32char_type_t ch) {
 	if (pl == Common::kPlatformWindows && lang != Common::JA_JPN && version < 1100)
 		return orderTableD8win[num];
 
-	if (pl == Common::kPlatformWindows && lang != Common::JA_JPN && version >= 1100)
-		return num;
-
 	warning("BUILDBOT: No char order table for Director version: %d-%s", version, Common::getLanguageCode(lang));
 
 	return num;
 }
 
+// The variants of a letter follow each other in the order tables. This gives the
+// first one of them, and other characters unchanged.
+static int getBaseOrder(int order) {
+	if (getCharOrder('a') > getCharOrder('B'))	// Plain order of the codes
+		return order;
+
+	int base = order;
+	for (int c = 'A'; c <= 'Z'; c++) {
+		int first = MIN(getCharOrder(c), getCharOrder(c + 'a' - 'A'));
+		if (order < first)
+			return base;
+		base = first;
+	}
+	return order <= MAX(getCharOrder('Z'), getCharOrder('z')) ? base : order;
+}
+
+// Windows ignores hyphens, apostrophes and control characters in words, they stand
+// first in the order tables. This moves them from the string to another one.
+static Common::U32String splitIgnoredChars(Common::U32String &str) {
+	Common::U32String words, ignored;
+	for (uint i = 0; i < str.size(); i++) {
+		int order = getCharOrder(str[i]);
+		if (order > getCharOrder('-'))
+			words += str[i];
+		else if (order)	// The soft hyphen does not count at all
+			ignored += str[i];
+	}
+	str = words;
+	return ignored;
+}
+
 int compareStringOrder(const Common::String &s1, const Common::String &s2) {
 	Common::U32String u32S1 = s1.decode(Common::kUtf8);
 	Common::U32String u32S2 = s2.decode(Common::kUtf8);
+
+	int version = g_director->getVersion();
+	Common::U32String ignored1, ignored2;
+	if (g_director->getPlatform() == Common::kPlatformWindows && g_director->getLanguage() != Common::JA_JPN && version >= 600 && version < 1100) {
+		ignored1 = splitIgnoredChars(u32S1);
+		ignored2 = splitIgnoredChars(u32S2);
+	}
+
 	const Common::u32char_type_t *p1 = u32S1.c_str();
 	const Common::u32char_type_t *p2 = u32S2.c_str();
 
+	// Case and accents count only if there is no other difference
+	int res = 0;
 	int c1, c2;
 	do {
 		c1 = getCharOrder(*p1);
 		c2 = getCharOrder(*p2);
-		p1++;
-		p2++;
-	} while (c1 == c2 && (c1 || c2));
+		if (c1 != c2) {
+			int b1 = getBaseOrder(c1), b2 = getBaseOrder(c2);
+			if (b1 != b2)
+				return b1 - b2;
+			if (!res)
+				res = c1 - c2;
+		}
+	} while (*p1++ && *p2++);
 
-	return c1 - c2;
+	for (uint i = 0; !res && i < MAX(ignored1.size(), ignored2.size()); i++)
+		res = (i < ignored1.size() ? getCharOrder(ignored1[i]) : 0) - (i < ignored2.size() ? getCharOrder(ignored2[i]) : 0);
+
+	return res;
 }
 
 static int getCharEquality(Common::u32char_type_t ch) {
 	int num = charToNum(ch);
+
+	if (g_director->getVersion() >= 1100) {
+		// Director has its own idea of the case of letters since it uses Unicode
+		switch (num) {
+		case 0x9a:
+		case 0x9c:
+		case 0xe0:
+		case 0xf1:
+		case 0xf2:
+		case 0xf3:
+		case 0xff:
+			return num;
+		case 0x152:
+		case 0x153:
+			return 0xf2;
+		case 0x161:
+			return 0x160;
+		case 0x17e:
+			return 0xf3;
+		default:
+			return num > 255 ? num : equalityTableD6win[num];
+		}
+	}
 
 	if (num > 255)
 		return num;
@@ -1854,11 +2211,14 @@ static int getCharEquality(Common::u32char_type_t ch) {
 	Common::Language lang = g_director->getLanguage();
 	int version = g_director->getVersion();
 
-	if (pl == Common::kPlatformMacintosh && lang != Common::JA_JPN && version < 600)
+	if (pl == Common::kPlatformMacintosh && lang != Common::JA_JPN && version < 500)
 		return equalityTableD3mac[num];
 
 	if (pl == Common::kPlatformMacintosh && lang == Common::JA_JPN && version < 600)
 		return equalityTableD3macJa[num];
+
+	if (pl == Common::kPlatformMacintosh && lang != Common::JA_JPN && version < 900)
+		return equalityTableD5mac[num];
 
 	if (pl == Common::kPlatformWindows && lang != Common::JA_JPN && version < 500)
 		return equalityTableD4win[num];
@@ -1866,62 +2226,25 @@ static int getCharEquality(Common::u32char_type_t ch) {
 	if (pl == Common::kPlatformWindows && lang != Common::JA_JPN && version < 600)
 		return equalityTableD5win[num];
 
-	if (pl == Common::kPlatformWindows && lang != Common::JA_JPN && version < 900)
+	if (pl == Common::kPlatformWindows && lang != Common::JA_JPN)
 		return equalityTableD6win[num];
 
-	warning("BUILDBOT: No equality table for Director version: %d-%s", version, Common::getLanguageCode(lang));
-	return num;
+	static bool isWarned = false;
+	if (!isWarned)
+		warning("BUILDBOT: No equality table for Director version: %d-%s", version, Common::getLanguageCode(lang));
+	isWarned = true;
+	return num >= 'a' && num <= 'z' ? num - 'a' + 'A' : num;
+}
+
+Common::U32String foldString(const Common::String &str) {
+	Common::U32String res = str.decode(Common::kUtf8);
+	for (uint i = 0; i < res.size(); i++)
+		res.setChar(getCharEquality(res[i]), i);
+	return res;
 }
 
 bool compareStringEquality(const Common::String &s1, const Common::String &s2) {
-	Common::U32String u32S1 = s1.decode(Common::kUtf8);
-	Common::U32String u32S2 = s2.decode(Common::kUtf8);
-	const Common::u32char_type_t *p1 = u32S1.c_str();
-	const Common::u32char_type_t *p2 = u32S2.c_str();
-
-	int c1, c2;
-	do {
-		c1 = getCharEquality(*p1);
-		c2 = getCharEquality(*p2);
-		p1++;
-		p2++;
-	} while (c1 == c2 && (c1 || c2));
-
-	return (c1 == 0) && (c2 == 0);
-}
-
-const char *d_strstr(const char *str, const char *substr) {
-	while (*str && *substr) {
-		uint32 c1 = getCharEquality(*str);
-		uint32 c2 = getCharEquality(*substr);
-
-		if (c1 == c2) {
-			// inner loop, keep track of the starting character
-			const char *baseptr = str;
-			const char *ref = substr;
-			while (*baseptr && *ref) {
-				c1 = getCharEquality(*baseptr);
-				c2 = getCharEquality(*ref);
-
-				// characters equal, increment substring
-				if (c1 == c2) {
-					ref++;
-				} else {
-					break;
-				}
-
-				// reached the end of the substring, success
-				if (!*ref)
-					return str;
-
-				baseptr++;
-			}
-		}
-
-		str++;
-	}
-
-	return nullptr;
+	return foldString(s1) == foldString(s2);
 }
 
 void DirectorEngine::delayMillis(uint32 delay) {

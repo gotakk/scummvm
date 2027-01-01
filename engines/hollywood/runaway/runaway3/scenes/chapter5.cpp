@@ -25,7 +25,7 @@ namespace Hollywood {
 namespace Runaway3 {
 
 void RunawayEngine::startChapter5() {
-	_state = State();
+	clearChapterState();
 	showChapterTitle(5);
 	_state.items.push_back(kAlleyFunnel);
 	enter(kAlley, Common::Point(989, 442), 4);
@@ -42,29 +42,48 @@ void RunawayEngine::startChapter5() {
 	say(0, 2);
 }
 
-uint32 RunawayEngine::chapter5Hint(int &image) {
+void RunawayEngine::useAlleyItem(byte spot, byte item) {
+	const bool ladder = _state.room == kLadder;
+	// In the ladder view the exit, dumpster and street override the
+	// funnel response. The paint can has its own set of targets.
+	if (item == kAlleyFunnel && (!ladder || spot == 2 || spot == 4 || spot == 5)) {
+		inventoryLine(51, 0);
+	} else if (item == kSpray && (ladder ? (spot == 2 || spot == 4 || spot == 6) : (spot == 6 || spot == 8))) {
+		if (_random.getRandomBit())
+			inventoryLine(55, _random.getRandomBit());
+		else
+			speak(1010000 + 10 * _random.getRandomBit());
+	} else if (ladder && spot == 5) {
+		refuse();
+	} else if (ladder && spot == 3) {
+		rejectPlacement(true);
+	} else if (!ladder && spot == 4) {
+		if (_random.getRandomBit())
+			say(12, 0);
+		else
+			inventoryLine(60, _random.getRandomBit() ? 4 : 1);
+	} else if (!ladder && spot == 7) {
+		if (_random.getRandomBit())
+			say(28, 0);
+		else
+			speak(1017000);
+	} else {
+		rejectThrow();
+	}
+}
+
+RunawayEngine::Hint RunawayEngine::chapter5Hint() {
 	// Mr Pendulo illustrates some clues only on a repeat call.
-	byte *flags = _state.flags;
-	const uint previous = flags[kLastHint];
+	const byte *flags = _state.flags;
 	auto hint = [&](byte step, uint32 line, int picture, bool alternate) {
-		if (step == previous) {
-			image = picture;
-			if (alternate) {
-				image += flags[kHintImage];
-				flags[kHintImage] ^= 1;
-			}
-		} else {
-			flags[kHintImage] = 0;
-			flags[kLastHint] = step;
-		}
-		return line;
+		if (alternate)
+			return Hint(line, repeatImage(step, picture, picture + 1));
+		return Hint(line, repeatedHint(step) ? picture : -1);
 	};
 
-	if (_state.room == kAlley || _state.room == kLadder) {
-		image = 0;
-		return 497000;
-	}
-	if (_state.room == kIroningRoom) {
+	if (_bank == 6)
+		return Hint(497000, 0);
+	if (_bank == 7) {
 		if (!flags[kWindowOpen])
 			return 2050010;
 		if (!hasItem(kScarf))
@@ -91,17 +110,12 @@ uint32 RunawayEngine::chapter5Hint(int &image) {
 		return hint(4, 699060, 3, true);
 	if (flags[kCoconutState] == 1)
 		return hint(5, 699100, 3, false);
-	if (!flags[kAskedMission] || !flags[kAskedGlue]) {
-		image = 5;
-		return flags[kAskedMission] ? 699120 : 699110;
-	}
+	if (!flags[kAskedMission] || !flags[kAskedGlue])
+		return Hint(flags[kAskedMission] ? 699120 : 699110, 5);
 	if (flags[kCoconutState] == 2)
 		return hint(8, 699130, 6, false);
-	if (!flags[kGaveCoconut]) {
-		image = previous == 9 ? 3 : 5;
-		flags[kLastHint] = 9;
-		return 699140;
-	}
+	if (!flags[kGaveCoconut])
+		return Hint(699140, repeatedHint(9) ? 3 : 5, 2050000);
 	if (!flags[kGrenadeUSB])
 		return hint(10, 699150, 7, false);
 	if (!flags[kEvidence])
@@ -110,10 +124,10 @@ uint32 RunawayEngine::chapter5Hint(int &image) {
 }
 
 uint RunawayEngine::chapter5ItemFrame(byte item) const {
-	if (_bank == 6)
-		return item == kSpray ? 30 : 0;
 	if (_bank == 7) {
 		static const byte frames[] = {0, 0, 1, 3, 5, 6, 7, 8, 10, 11, 12};
+		if (item == kCans && _state.flags[kPiercedCans])
+			return 2 * 6;
 		if (item == kBucket && _state.flags[kFullBucket])
 			return 4 * 6;
 		if (item == kScarf && _state.flags[kMarkedScarf])
@@ -154,6 +168,12 @@ void RunawayEngine::examineChapter5(byte item) {
 	if (_bank == 6) {
 		if (item == kSpray) {
 			byte &seen = flags[kExaminedSpray];
+			if (flags[kPaintedCase]) {
+				showChapter5Item(item, 5, seen < 3 ? 3 : 1 + 2 * _random.getRandomBit());
+				if (seen < 3)
+					++seen;
+				return;
+			}
 			showChapter5Item(item, 5, seen < 2 ? seen : _random.getRandomBit());
 			if (seen == 1)
 				inventoryLine(5, 2);
@@ -167,6 +187,10 @@ void RunawayEngine::examineChapter5(byte item) {
 		uint variant = 0;
 		if (item == kTiePin || item == kCuffs || item == kIron)
 			variant = _random.getRandomBit();
+		if (item == kTiePin && flags[kPiercedCans] && _random.getRandomBit())
+			variant = 2;
+		if (item == kCans)
+			variant = flags[kPiercedCans];
 		if (item == kBucket)
 			variant = flags[kFullBucket] ? 2 : _random.getRandomBit();
 		if (item == kScarf)
@@ -181,8 +205,10 @@ void RunawayEngine::examineChapter5(byte item) {
 		switch (item) {
 		case kCoconut:
 			variant = flags[kCoconutState];
-			if (variant == 3)
-				variant += _random.getRandomBit();
+			if (variant == 3) {
+				byte &seen = flags[kExaminedCoconut];
+				variant += seen < 2 ? seen++ : _random.getRandomBit();
+			}
 			break;
 		case kGrenade:
 			variant = flags[kEvidence] ? 2 + (flags[kExaminedEvidence] && _random.getRandomBit()) : flags[kGrenadeUSB];
@@ -192,9 +218,18 @@ void RunawayEngine::examineChapter5(byte item) {
 			flags[kExaminedKnife] = 1;
 			break;
 		case kGlue:
-			variant = flags[kCoconutState] == 3 ? _random.getRandomBit() : 0;
+			if (flags[kCoconutState] == 3) {
+				variant = !flags[kExaminedGlue] || _random.getRandomBit();
+				flags[kExaminedGlue] = 1;
+			}
 			break;
+		case kBeltGun:
 		case kBootGun:
+			if (!_random.getRandomNumber(3)) {
+				showChapter5Item(item, 7, 0);
+				return;
+			}
+			variant = item == kBeltGun;
 			break;
 		default:
 			variant = _random.getRandomBit();
@@ -208,21 +243,44 @@ void RunawayEngine::examineChapter5(byte item) {
 }
 
 void RunawayEngine::combineChapter5(byte item) {
+	const byte held = _held;
 	const byte a = MIN(_held, item);
 	const byte b = MAX(_held, item);
 	_held = 0;
 	byte *flags = _state.flags;
 	if (_bank == 7) {
-		if (a == kJuice && b == kBucket) {
+		if (a == kCans && b == kTiePin) {
+			if (flags[kPiercedCans]) {
+				inventoryLine(12, 1);
+			} else {
+				inventoryLine(12, 0);
+				flags[kPiercedCans] = 1;
+				playMovie("DATAVE00.000", 197, 6010);
+			}
+		} else if (a == kCans && b == kCord) {
+			if (!flags[kPiercedCans]) {
+				inventoryLine(13, 0);
+			} else {
+				inventoryLine(13, 1);
+				removeItem(kCans);
+				removeItem(kCord);
+				showChapter5Item(kCommunicator, 13, 2);
+				take(kCommunicator, 0);
+			}
+		} else if (a == kJuice && b == kBucket) {
 			inventoryLine(11, 0);
 			_inventory = false;
+			walkTo(367, 542, 7);
 			removeItem(kJuice);
 			flags[kFullBucket] = 1;
-			walkTo(367, 542, 7);
 			animate(12, 0, 19, 13);
 			showChapter5Item(kBucket, 11, 1);
 			animate(12, 24, 40, 13);
-		} else if (a == kScarf && b == kIron && flags[kWindowOpen]) {
+		} else if (a == kScarf && b == kIron) {
+			if (!flags[kWindowOpen]) {
+				speak(19000 + 10 * _random.getRandomBit());
+				return;
+			}
 			inventoryLine(14, 0);
 			_inventory = false;
 			walkTo(931, 614, 1);
@@ -230,13 +288,19 @@ void RunawayEngine::combineChapter5(byte item) {
 			animate(19, 18, 54, 20);
 			flags[kMarkedScarf] = 1;
 			showChapter5Item(kScarf, 14, 1);
-			animate(19, 14, 0, 20);
 			removeItem(kIron);
+			animate(19, 14, 0, 20);
 			inventoryLine(14, 2);
-		} else if (a == kJuice && (b == kCuffs || b == kTiePin)) {
-			inventoryLine(12, 1);
-		} else if (a == kJuice && b == kIron) {
+		} else if (held == kBucket) {
+			inventoryLine(19, 0);
+		} else if (held == kIron) {
 			inventoryLine(18, 0);
+		} else if (held == kCuffs) {
+			speak(12000 + 10 * _random.getRandomNumber(3));
+		} else if (held == kTiePin) {
+			speak(10000 + 10 * _random.getRandomBit());
+		} else if (held == kCord || held == kScarf) {
+			speak(13000 + 10 * _random.getRandomNumber(2));
 		} else {
 			refuse();
 		}
@@ -249,7 +313,7 @@ void RunawayEngine::combineChapter5(byte item) {
 
 	// The coconut has four descriptions and four different inventory close-ups.
 	byte &coconut = flags[kCoconutState];
-	if (a == kCoconut && b == kArmyMachete) {
+	if (a == kCoconut && (b == kArmyMachete || b == kKnife)) {
 		if (!coconut) {
 			inventoryLine(10, 0);
 			coconut = 1;
@@ -274,14 +338,21 @@ void RunawayEngine::combineChapter5(byte item) {
 		} else {
 			inventoryLine(12, coconut);
 		}
-	} else if (a == kTrantonite && b == kGlue) {
+	} else if (held == kGlue) {
 		inventoryLine(13, _random.getRandomBit());
-	} else if (a == kTrantonite && (b == kBeltGun || b == kBootGun)) {
+	} else if (held == kBeltGun || held == kBootGun) {
 		inventoryLine(14, _random.getRandomBit());
-	} else if (a == kTrantonite && b == kGrenade && !flags[kGrenadeUSB]) {
-		inventoryLine(16, _random.getRandomBit());
-	} else {
+	} else if (held == kArmyMachete || held == kKnife) {
 		inventoryLine(50, _random.getRandomBit() * 2);
+	} else if (held == kGrenade) {
+		if (flags[kGrenadeUSB]) {
+			inventoryLine(50, 3);
+		} else {
+			byte &tried = flags[kTriedCampGrenade];
+			inventoryLine(16, tried < 2 ? tried++ : _random.getRandomBit());
+		}
+	} else {
+		refuse();
 	}
 }
 

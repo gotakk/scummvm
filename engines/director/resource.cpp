@@ -67,6 +67,11 @@ Common::Error Window::loadInitialMovie() {
 	}
 	loadINIStream();
 	Common::Path path = findPath(movie);
+	if (startOverview(path) && playOverviewColumn()) {
+		movie = _nextMovie.movie;
+		path = Common::Path(movie, g_director->_dirSeparator);
+		_nextMovie.movie.clear();
+	}
 	Common::SharedPtr<Archive> mainArchive = g_director->openArchive(path);
 
 	if (!mainArchive) {
@@ -119,6 +124,7 @@ Common::Error Window::loadInitialMovie() {
 
 	_currentMovie->setArchive(mainArchive);
 	_currentMovie->getScore()->_skipTransition = true;
+	loadBuiltInXLibs();
 	// XLibs are usually loaded in the initial movie.
 	// These may not be present if a --start-movie is specified, so
 	// we sometimes need to load them manually.
@@ -133,7 +139,7 @@ void Window::probeResources(Archive *archive) {
 		debugC(2, kDebugLoading, "Window::probeResources: Detected Projector file");
 
 		if (archive->hasResource(MKTAG('v', 'e', 'r', 's'), -1)) {
-			Common::Array<uint16> vers = archive->getResourceIDList(MKTAG('v', 'e', 'r', 's'));
+			Common::Array<uint32> vers = archive->getResourceIDList(MKTAG('v', 'e', 'r', 's'));
 			for (auto &iterator : vers) {
 				Common::SeekableReadStreamEndian *vvers = archive->getResource(MKTAG('v', 'e', 'r', 's'), iterator);
 				Common::MacResManager::MacVers *v = Common::MacResManager::parseVers(vvers);
@@ -208,7 +214,7 @@ void Window::probeResources(Archive *archive) {
 		Common::Path resForkPathName = findPath(archive->getPathName());
 		if (resFork->openFile(resForkPathName)) {
 			if (resFork->hasResource(MKTAG('X', 'C', 'O', 'D'), -1)) {
-				Common::Array<uint16> xcod = resFork->getResourceIDList(MKTAG('X', 'C', 'O', 'D'));
+				Common::Array<uint32> xcod = resFork->getResourceIDList(MKTAG('X', 'C', 'O', 'D'));
 				for (auto &iterator : xcod) {
 					Resource res = resFork->getResourceDetail(MKTAG('X', 'C', 'O', 'D'), iterator);
 					debug(0, "Window::probeResources: Detected XObject '%s'", res.name.c_str());
@@ -216,7 +222,7 @@ void Window::probeResources(Archive *archive) {
 				}
 			}
 			if (resFork->hasResource(MKTAG('X', 'C', 'M', 'D'), -1)) {
-				Common::Array<uint16> xcmd = resFork->getResourceIDList(MKTAG('X', 'C', 'M', 'D'));
+				Common::Array<uint32> xcmd = resFork->getResourceIDList(MKTAG('X', 'C', 'M', 'D'));
 				for (auto &iterator : xcmd) {
 					Resource res = resFork->getResourceDetail(MKTAG('X', 'C', 'M', 'D'), iterator);
 					debug(0, "Window::probeResources: Detected XCMD '%s'", res.name.c_str());
@@ -224,7 +230,7 @@ void Window::probeResources(Archive *archive) {
 				}
 			}
 			if (resFork->hasResource(MKTAG('X', 'F', 'C', 'N'), -1)) {
-				Common::Array<uint16> xfcn = resFork->getResourceIDList(MKTAG('X', 'F', 'C', 'N'));
+				Common::Array<uint32> xfcn = resFork->getResourceIDList(MKTAG('X', 'F', 'C', 'N'));
 				for (auto &iterator : xfcn) {
 					Resource res = resFork->getResourceDetail(MKTAG('X', 'F', 'C', 'N'), iterator);
 					debug(0, "Window::probeResources: Detected XFCN '%s'", res.name.c_str());
@@ -618,11 +624,21 @@ void Window::loadStartMovieXLibs() {
 	if (strcmp(g_director->getGameId(), "warlock") == 0 && g_director->getPlatform() != Common::kPlatformWindows) {
 		g_lingo->openXLib("FPlayXObj", kXObj, Common::Path());
 	}
+}
 
-	// After D5 we always have list of Xlibs to load
-	if (g_director->getVersion() < 500 && g_director->getPlatform() == Common::kPlatformMacintosh) {
-		// SerialPort is Mac-only
-		g_lingo->openXLib("SerialPort", kXObj, Common::Path());
+// The XObjects in Director and the Player for Mac, movies use them without openXLib.
+// Projectors list them, but movies can also be played without one.
+void Window::loadBuiltInXLibs() {
+	const int version = g_director->getVersion();
+	if (g_director->getPlatform() != Common::kPlatformMacintosh || version < 200 || version >= 500)
+		return;
+
+	g_lingo->openXLib("FileIO", kXObj, Common::Path());
+	g_lingo->openXLib("SerialPort", kXObj, Common::Path());
+	g_lingo->openXLib("XCMDGlue", kXObj, Common::Path());
+	if (version < 400) {
+		g_lingo->openXLib("Window", kXObj, Common::Path());
+		g_lingo->openXLib("Panel", kXObj, Common::Path());
 	}
 }
 
@@ -720,6 +736,17 @@ bool ProjectorArchive::loadArchive(Common::SeekableReadStream *stream) {
 	uint32 size = bigEndian ? stream->readUint32BE() : stream->readUint32LE();
 	uint32 dictOff = bigEndian ? stream->readUint32BE() : stream->readUint32LE();
 
+	// The files are behind the dict in the map, D8.5+ can have a list of 3D drivers between them
+	const uint32 kMapEntrySize = 20;
+	uint32 filesMap = stream->pos() + 8;
+	for (int i = 0; i < 2; i++, filesMap += kMapEntrySize) {
+		stream->seek(filesMap);
+		tag = stream->readUint32BE();
+		found = tag == MKTAG('F', 'i', 'l', 'e') || tag == MKTAG('e', 'l', 'i', 'F');
+		if (found)
+			break;
+	}
+
 	// Jump to the actual dict block and parse it
 	if (!stream->seek(dictOff)) {
 		warning("BUILDBOT: ProjectorArchive::loadArchive(): Incorrect dict offset (0x%x)", dictOff);
@@ -770,6 +797,10 @@ bool ProjectorArchive::loadArchive(Common::SeekableReadStream *stream) {
 	stream->seek(dictOff + size + 8, SEEK_SET);
 
 	for (uint32 i = 0; i < cnt; i++) {
+		if (found) {
+			stream->seek(filesMap + i * kMapEntrySize + 8);
+			stream->seek(bigEndian ? stream->readUint32BE() : stream->readUint32LE());
+		}
 		tag = stream->readUint32BE();
 		size = bigEndian ? stream->readUint32BE() : stream->readUint32LE();
 
@@ -865,6 +896,10 @@ Common::SeekableReadStream *ProjectorArchive::createReadStreamForMember(const Co
 	int patchedOffests = 0;
 
 	switch (rifxType) {
+	case MKTAG('F', 'G', 'D', 'M'):
+	case MKTAG('F', 'G', 'D', 'C'):
+		break;	// Compressed ones have no absolute offsets
+
 	case MKTAG('M', 'V', '9', '3'):
 	case MKTAG('M', 'C', '9', '5'):
 	case MKTAG('A', 'P', 'P', 'L'):

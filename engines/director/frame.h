@@ -64,6 +64,7 @@ enum {
 
 struct PaletteInfo {
 	CastMemberID paletteId;
+	CastMemberID storedId;	// As in the file: frames contain only the differences, D5+
 
 	byte firstColor;
 	byte lastColor;
@@ -98,6 +99,16 @@ struct PaletteInfo {
 	}
 };
 
+enum {
+	kTempoRate = 246 // D6+, the rate is in tempoCuePoint
+};
+
+enum {
+	// D6+, in tempoCuePoint when the frame waits for a sound or a sprite. Others are numbers of cue points
+	kWaitForNextCuePoint = -1,
+	kWaitForEnd = -2
+};
+
 struct MainChannels {
 	CastMemberID actionId;
 	uint32 scriptSpriteListIdx; // D6+
@@ -118,7 +129,6 @@ struct MainChannels {
 	uint16 tempoCuePoint;
 	SpriteInfo tempoSpriteInfo; // D6+
 
-	uint8 scoreCachedTempo;
 	CastMemberID scoreCachedPaletteId;
 
 	CastMemberID sound1;
@@ -126,6 +136,7 @@ struct MainChannels {
 	uint32 sound1SpriteListIdx; // D6+
 	SpriteInfo sound1SpriteInfo; // D6+
 	CastMemberID sound2;
+	Common::Point soundPlace; // VideoWorks, for the synthesizer
 	uint8 soundType2;
 	uint32 sound2SpriteListIdx; // D6+
 	SpriteInfo sound2SpriteInfo; // D6+
@@ -152,8 +163,6 @@ struct MainChannels {
 		tempoSpriteListIdx = 0;
 		tempoCuePoint = 0;
 
-		scoreCachedTempo = 0;
-
 		soundType1 = 0;
 		sound1SpriteListIdx = 0;
 
@@ -168,6 +177,15 @@ struct MainChannels {
 
 		skipFrameFlag = 0;
 		blend = 0;
+	}
+
+	void updatePalette();
+
+	// The rate of the tempo channel, 0 for none, a delay or a wait
+	int16 getFrameRate(uint16 version) const {
+		if (version >= kFileVer600)
+			return tempo == kTempoRate ? tempoCuePoint : 0;
+		return tempo < 128 ? tempo : 0;
 	}
 };
 
@@ -204,7 +222,6 @@ private:
 	void readSpriteD4(Common::MemoryReadStreamEndian &stream, uint16 offset, uint16 size);
 	void readMainChannelsD4(Common::MemoryReadStreamEndian &stream, uint16 offset, uint16 size);
 
-	void writeMainChannelsD4(Common::SeekableWriteStream *writeStream);
 
 	void readChannelD5(Common::MemoryReadStreamEndian &stream, uint16 offset, uint16 size);
 	void readSpriteD5(Common::MemoryReadStreamEndian &stream, uint16 offset, uint16 size);
@@ -230,6 +247,7 @@ private:
 
 public:
 	int _numChannels;
+	uint32 _sourceFrame = 0;	// In the file, 0 if new
 	MainChannels _mainChannels;
 	Common::Array<Sprite *> _sprites;
 	Score *_score;
@@ -242,7 +260,6 @@ void readSpriteDataD5(Common::SeekableReadStreamEndian &stream, Sprite &sprite, 
 void readSpriteDataD6(Common::SeekableReadStreamEndian &stream, Sprite &sprite, int startPosition, int finishPosition);
 void readSpriteDataD7(Common::SeekableReadStreamEndian &stream, Sprite &sprite, int startPosition, int finishPosition);
 
-void writeSpriteDataD4(Common::SeekableWriteStream *writeStream, Sprite &sprite);
 void writeSpriteDataD5(Common::SeekableWriteStream *writeStream, Sprite &sprite);
 void writeSpriteDataD6(Common::SeekableWriteStream *writeStream, Sprite &sprite);
 void writeSpriteDataD7(Common::SeekableWriteStream *writeStream, Sprite &sprite);

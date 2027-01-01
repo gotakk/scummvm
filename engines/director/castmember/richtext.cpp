@@ -41,7 +41,7 @@ RichTextCastMember::RichTextCastMember(Cast *cast, uint16 castId, Common::Seekab
 
 	_pf32 = Graphics::PixelFormat(4, 8, 8, 8, 8, 24, 16, 8, 0);
 
-	if (version >= kFileVer500 && version < kFileVer1100) {
+	if (version >= kFileVer500) {
 		if (debugChannelSet(5, kDebugLoading)) {
 			debugC(5, kDebugLoading, "RichTextCastMember():");
 			stream.hexdump(stream.size());
@@ -76,13 +76,24 @@ RichTextCastMember::RichTextCastMember(Cast *cast, uint16 castId, Common::Seekab
 			_antialiasFontSize,
 			_displayHeight);
 		debugC(3, kDebugLoading, "  RichTextCastMember(): foreColor: 0x%08x, bgColor: 0x%08x", _foreColor, _bgColor);
-	} else {
-		warning("STUB: RichTextCastMember: RTE not yet supported for version v%d (%d)", humanVersion(_cast->_version), _cast->_version);
 	}
 
 	_type = kCastRichText;
-	_picture = nullptr;
-	_pictureWithBg = nullptr;
+}
+
+RichTextCastMember::RichTextCastMember(Cast *cast, uint16 castId)
+		: CastMember(cast, castId) {
+	_type = kCastRichText;
+	_loaded = true;
+	_initialRect = _boundingRect = Common::Rect(360, 20);
+	_pf32 = Graphics::PixelFormat(4, 8, 8, 8, 8, 24, 16, 8, 0);
+	_foreColor = _pf32.RGBToColor(0, 0, 0);
+	_bgColor = _pf32.RGBToColor(255, 255, 255);
+	_antialiasFlag = 0;
+	_cropFlags = 0;
+	_scrollPos = 0;
+	_antialiasFontSize = 0;
+	_displayHeight = 20;
 }
 
 RichTextCastMember::RichTextCastMember(Cast *cast, uint16 castId, RichTextCastMember &source)
@@ -91,6 +102,8 @@ RichTextCastMember::RichTextCastMember(Cast *cast, uint16 castId, RichTextCastMe
 	_type = kCastRichText;
 	_initialRect = source._initialRect;
 	_boundingRect = source._boundingRect;
+	_pf32 = source._pf32;
+	_foreColor = source._foreColor;
 	_bgColor = source._bgColor;
 	if (cast == source._cast)
 		_children = source._children;
@@ -146,18 +159,19 @@ void RichTextCastMember::load() {
 		warning("RichTextCastMember::load(): rte1tid %i isn't loaded, no plain text!", rte1id);
 	}
 	if (_cast->_loadedRTE2s.contains(rte2id)) {
-		_picture = new Picture();
+		// Without text there is no picture
 		const RTE2 *rte2 = _cast->_loadedRTE2s.getVal(rte2id);
 		Graphics::ManagedSurface *surface = rte2->createSurface(_foreColor, _bgColor, _pf32, false);
 		if (surface) {
+			_picture = new Picture();
 			_picture->_surface.copyFrom(surface->rawSurface());
 			surface->free();
 			delete surface;
 		}
 
-		_pictureWithBg = new Picture();
 		surface = rte2->createSurface(_foreColor, _bgColor, _pf32, true);
 		if (surface) {
+			_pictureWithBg = new Picture();
 			_pictureWithBg->_surface.copyFrom(surface->rawSurface());
 			surface->free();
 			delete surface;
@@ -272,22 +286,8 @@ Common::String RichTextCastMember::formatInfo() {
 	);
 }
 
-uint32 RichTextCastMember::getCastDataSize() {
-	if (_cast->_version >= kFileVer500 && _cast->_version < kFileVer1100) {
-		// 8 bytes (_initialRect) + 8 bytes (_boundingRect)
-		// 1 antialiasFlag, 1 cropFlags, 2 scrollPos, 2 antialiasFontSize,
-		// 2 displayHeight, 1 skip byte
-		// 3 bytes r, g, b (foreground, each a byte)
-		// 6 bytes r, g, b (background, each 2 bytes)
-		return 34;
-	} else {
-		warning("RichTextCastMember()::getCastDataSize(): version v%d isn't handled", humanVersion(_cast->_version));
-		return 0;
-	}
-}
-
 void RichTextCastMember::writeCastData(Common::SeekableWriteStream *writeStream) {
-	if (_cast->_version >= kFileVer500 && _cast->_version < kFileVer1100) {
+	if (_cast->_version >= kFileVer500) {
 		Movie::writeRect(writeStream, _initialRect);
 		Movie::writeRect(writeStream, _boundingRect);
 
@@ -314,7 +314,7 @@ void RichTextCastMember::writeCastData(Common::SeekableWriteStream *writeStream)
 }
 
 bool RichTextCastMember::canWriteCastData() {
-	return _cast->_version >= kFileVer500 && _cast->_version < kFileVer1100;
+	return _cast->_version >= kFileVer500;
 }
 
 }	// End of namespace Director

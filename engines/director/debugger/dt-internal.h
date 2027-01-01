@@ -59,7 +59,7 @@ typedef struct ImGuiScript {
 	bool score = false;
 	bool showByteCode = false;
 	CastMemberID id;
-	ScriptType type;
+	ScriptType type = kNoneScript;
 	Common::String handlerId;
 	Common::String handlerName;
 	Common::String moviePath;
@@ -78,7 +78,7 @@ typedef struct ImGuiScript {
 	Common::String rawText;
 
 	bool operator==(const ImGuiScript &c) const {
-		return moviePath == c.moviePath && score == c.score && id == c.id && handlerId == c.handlerId;
+		return moviePath == c.moviePath && score == c.score && id == c.id && type == c.type && handlerId == c.handlerId;
 	}
 	bool operator!=(const ImGuiScript &c) const {
 		return !(*this == c);
@@ -103,6 +103,7 @@ typedef struct ImGuiWindows {
 	bool search = false;
 	bool imageViewer = false;
 	bool windows = false;
+	bool overview = false;
 	bool help = false;
 	bool profiler = false;
 } ImGuiWindows;
@@ -296,6 +297,7 @@ typedef struct ImGuiState {
 		bool _scrollToPC = false;
 		uint _lastLinePC = 0;
 		uint _callstackSize = 0;
+		bool _wasPaused = false;
 		Common::String _highlightQuery; // lowercased, empty disables highlight
 		bool _suppressHighlight = false; // used to disable highlighting in Execution Context
 	} _dbg;
@@ -417,9 +419,12 @@ typedef struct ImGuiState {
 // debugtools.cpp
 const LingoDec::Handler *getHandler(const Cast *cast, CastMemberID id, const Common::String &handlerId);
 ImGuiScript toImGuiScript(ScriptType scriptType, CastMemberID id, const Common::String &handlerId);
-ScriptContext *getScriptContext(CastMemberID id);
+ScriptContext *getScriptContext(CastMemberID id, ScriptType type = kNoneScript);
 ScriptContext *getScriptContext(uint32 nameIndex, CastMemberID castId, Common::String handler);
 ScriptContext *resolveHandlerContext(int32 nameIndex, const CastMemberID &refId, const Common::String &handlerName);
+Common::String getSourceLabelVW(const ScriptContext *ctx);
+Common::String getActionLabel(const CastMemberID &id);
+Common::String getVariableLabelVW(const Common::String &name);
 int getCastLibIDForContext(const ScriptContext *ctx);
 ImGuiScript buildImGuiHandlerScript(ScriptContext *ctx, int castLibID, const Common::String &handlerName, const Common::String &moviePath);
 void maybeHighlightLastItem(const Common::String &text);
@@ -472,6 +477,7 @@ void showWatchedVars();
 void showBreakpointList();
 void showArchive();
 void showWindows();
+void showOverview();
 
 // dt-score.cpp
 void showScore();

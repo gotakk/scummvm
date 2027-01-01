@@ -56,6 +56,24 @@ void Lingo::func_goto(Datum &frame, Datum &movie, bool calledfromgo) {
 		return;
 	}
 
+	if (movie.type == VOID && frame.type == STRING && !score->getLabel(*frame.u.s)) {
+		lingoError(g_director->getVersion() < 400 ? "Frame not found" : "Frame not defined");
+		return;
+	}
+
+	// Recording goes on at the new frame
+	if (score->isRecording() && movie.type == VOID && frame.type != STRING) {
+		const int target = frame.asInt(), current = score->getCurrentFrameNum();
+		if (target == current)
+			return;
+		if (target == current + 1 && g_director->getVersion() >= 700) {
+			score->updateRecordedFrame();
+			return;
+		}
+		score->endRecording();
+		score->_resumeRecording = true;
+	}
+
 	stage->_skipFrameAdvance = true;
 
 	// If there isn't already frozen Lingo (e.g. from a previous func_goto we haven't yet unfrozen),
@@ -68,15 +86,17 @@ void Lingo::func_goto(Datum &frame, Datum &movie, bool calledfromgo) {
 	if (movie.type != VOID) {
 		Common::String movieFilenameRaw = movie.asString();
 
-		if (!stage->setNextMovie(movieFilenameRaw))
+		if (!stage->setNextMovie(movieFilenameRaw)) {
+			callAlertHook("File error", movieFilenameRaw, "movie");
 			return;
+		}
 
 		// If we reached here from b_go, and the movie is getting swapped out,
 		// reset all of the custom event handlers.
 		if (calledfromgo)
 			resetLingoGo();
 
-		if (_updateMovieEnabled) {
+		if (g_director->getCurrentMovie()->_updateMovieEnabled) {
 			// Save the movie when branching to another movie.
 			LB::b_saveMovie(0);
 		}
@@ -111,9 +131,21 @@ void Lingo::func_goto(Datum &frame, Datum &movie, bool calledfromgo) {
 		score->setCurrentFrame(frame.asInt());
 	}
 
+	leaveFrame(score);
+}
+
+// The script which jumps goes on after the new frame has been entered
+void Lingo::leaveFrame(Score *score) {
+	_vm->getCurrentWindow()->_skipFrameAdvance = true;
+	if (!score->getNextFrame())	// there is no marker
+		return;
+
 	// Since the frames are not going to be consecutive, we might run into
 	// an endge case, so better kill behaviors proactively.
+	// Their endSprite handlers run now, only this script is frozen.
+	_freezeState = false;
 	score->killScriptInstances(score->getNextFrame());
+	_freezeState = !_playDone;
 }
 
 void Lingo::func_gotoloop() {
@@ -122,11 +154,15 @@ void Lingo::func_gotoloop() {
 	Window *stage = _vm->getCurrentWindow();
 	stage->_playbackPaused = false;
 	Score *score = stage->getCurrentMovie()->getScore();
+	if (score->_disableGoPlayUpdateStage) {
+		warning("Lingo::func_gotoloop(): ignoring go due to disableGoPlayUpdateStage flag");
+		return;
+	}
 	debugC(3, kDebugLingoExec, "Lingo::func_gotoloop(): looping frame %d", score->getCurrentFrameNum());
 
 	score->gotoLoop();
 
-	stage->_skipFrameAdvance = true;
+	leaveFrame(score);
 }
 
 void Lingo::func_gotonext() {
@@ -136,10 +172,14 @@ void Lingo::func_gotonext() {
 	Window *stage = _vm->getCurrentWindow();
 	stage->_playbackPaused = false;
 	Score *score = stage->getCurrentMovie()->getScore();
+	if (score->_disableGoPlayUpdateStage) {
+		warning("Lingo::func_gotonext(): ignoring go due to disableGoPlayUpdateStage flag");
+		return;
+	}
 	score->gotoNext();
 	debugC(3, kDebugLingoExec, "Lingo::func_gotonext(): going to next frame %d", score->getNextFrame());
 
-	stage->_skipFrameAdvance = true;
+	leaveFrame(score);
 }
 
 void Lingo::func_gotoprevious() {
@@ -149,10 +189,14 @@ void Lingo::func_gotoprevious() {
 	Window *stage = _vm->getCurrentWindow();
 	stage->_playbackPaused = false;
 	Score *score = stage->getCurrentMovie()->getScore();
+	if (score->_disableGoPlayUpdateStage) {
+		warning("Lingo::func_gotoprevious(): ignoring go due to disableGoPlayUpdateStage flag");
+		return;
+	}
 	score->gotoPrevious();
 	debugC(3, kDebugLingoExec, "Lingo::func_gotoprevious(): going to previous frame %d", score->getNextFrame());
 
-	stage->_skipFrameAdvance = true;
+	leaveFrame(score);
 }
 
 void Lingo::func_play(Datum &frame, Datum &movie) {
@@ -215,7 +259,8 @@ void Lingo::func_play(Datum &frame, Datum &movie) {
 
 	// If play is issued from the script channel (not a primary event or menu
 	// handler), play done should return to the next frame.
-	if (_state->currentChannelId == 0 && _state->currentScriptType != kEventScript)
+	// In VideoWorks this depends on how it returns, see b_vwReturn().
+	if (_state->currentChannelId == 0 && _state->currentScriptType != kEventScript && _vm->getCurrentMovie()->getScore()->_version >= kFileVer100)
 		ref.frameI++;
 
 	if (movie.type != VOID && ref.movie.empty()) {
@@ -231,7 +276,7 @@ void Lingo::func_play(Datum &frame, Datum &movie) {
 void Lingo::func_cursor(Datum cursorDatum) {
 	Window *stage = _vm->getCurrentWindow();
 	Score *score = stage->getCurrentMovie()->getScore();
-	if (cursorDatum.type == ARRAY){
+	if (cursorDatum.type == ARRAY || cursorDatum.type == CASTREF) {
 		score->_defaultCursor.readFromCast(cursorDatum);
 	} else {
 		score->_defaultCursor.readFromResource(cursorDatum);

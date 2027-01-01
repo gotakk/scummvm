@@ -133,18 +133,29 @@ extern int yydebug;
     tTIME = 334,                   /* tTIME  */
     tXTRAS = 335,                  /* tXTRAS  */
     tCASTLIBS = 336,               /* tCASTLIBS  */
-    tSOUND = 337,                  /* tSOUND  */
-    tSPRITE = 338,                 /* tSPRITE  */
-    tINTERSECTS = 339,             /* tINTERSECTS  */
-    tWITHIN = 340,                 /* tWITHIN  */
-    tTELL = 341,                   /* tTELL  */
-    tPROPERTY = 342,               /* tPROPERTY  */
-    tON = 343,                     /* tON  */
-    tMETHOD = 344,                 /* tMETHOD  */
-    tENDIF = 345,                  /* tENDIF  */
-    tENDREPEAT = 346,              /* tENDREPEAT  */
-    tENDTELL = 347,                /* tENDTELL  */
-    tASSERTERROR = 348             /* tASSERTERROR  */
+    tMEMBERS = 337,                /* tMEMBERS  */
+    tSOUND = 338,                  /* tSOUND  */
+    tSPRITE = 339,                 /* tSPRITE  */
+    tINTERSECTS = 340,             /* tINTERSECTS  */
+    tWITHIN = 341,                 /* tWITHIN  */
+    tTELL = 342,                   /* tTELL  */
+    tPROPERTY = 343,               /* tPROPERTY  */
+    tON = 344,                     /* tON  */
+    tMETHOD = 345,                 /* tMETHOD  */
+    tENDIF = 346,                  /* tENDIF  */
+    tENDREPEAT = 347,              /* tENDREPEAT  */
+    tENDTELL = 348,                /* tENDTELL  */
+    tASSERTERROR = 349,            /* tASSERTERROR  */
+    tDOT = 350,                    /* tDOT  */
+    tINDEX = 351,                  /* tINDEX  */
+    tREFPAREN = 352,               /* tREFPAREN  */
+    tRANGE = 353,                  /* tRANGE  */
+    tCMDTHE = 354,                 /* tCMDTHE  */
+    tCASE = 355,                   /* tCASE  */
+    tCASEOF = 356,                 /* tCASEOF  */
+    tCASELABEL = 357,              /* tCASELABEL  */
+    tOTHERWISE = 358,              /* tOTHERWISE  */
+    tENDCASE = 359                 /* tENDCASE  */
   };
   typedef enum yytokentype yytoken_kind_t;
 #endif
@@ -153,7 +164,7 @@ extern int yydebug;
 #if ! defined YYSTYPE && ! defined YYSTYPE_IS_DECLARED
 union YYSTYPE
 {
-#line 132 "engines/director/lingo/lingo-gr.y"
+#line 252 "engines/director/lingo/lingo-gr.y"
 
 	Common::String *s;
 	int i;
@@ -167,8 +178,9 @@ union YYSTYPE
 	Director::IDList *idlist;
 	Director::Node *node;
 	Director::NodeList *nodelist;
+	Common::Array<Director::NodeList *> *branches;
 
-#line 172 "engines/director/lingo/lingo-gr.h"
+#line 184 "engines/director/lingo/lingo-gr.h"
 
 };
 typedef union YYSTYPE YYSTYPE;

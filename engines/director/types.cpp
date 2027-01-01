@@ -62,7 +62,7 @@ const char *const castTypes[] = {
 	"digitalVideo",
 	"script",
 	"richText",
-	"OLE",
+	"ole",
 	"transition",
 	"Xtra",
 };
@@ -127,14 +127,16 @@ const char *const inkType[] = {
 	"BackgndTrans",
 	"Light",
 	"Sub",
-	"Dark"
+	"Dark",
+	"Lighten",
+	"Darken"
 };
 
 const char *inkType2str(InkType type) {
 	if (type >= kInkTypeCopy && type <= kInkTypeMask)
 		return inkType[type];
 
-	if (type >= kInkTypeBlend && type <= kInkTypeDark)
+	if (type >= kInkTypeBlend && type <= kInkTypeDarken)
 		return inkType[type - 32 + 10];
 
 	return "<unknown>";
@@ -295,8 +297,14 @@ Common::String paletteType2str(PaletteType value) {
 	case kClutRainbow:
 		return "rainbow";
 		break;
+	case kClutVGA:
+		return "vga";
+		break;
 	case kClutVivid:
 		return "vivid";
+		break;
+	case kClutWeb216:
+		return "web216";
 		break;
 	default:
 		return "<unknown>";

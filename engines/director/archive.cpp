@@ -28,6 +28,7 @@
 #include "director/director.h"
 #include "director/archive.h"
 #include "director/movie.h"
+#include "director/overview.h"
 #include "director/window.h"
 
 namespace Director {
@@ -147,7 +148,7 @@ Common::SeekableReadStreamEndian *Archive::getFirstResource(uint32 tag, uint32 p
 	return getResource(tag, getResourceIDList(tag)[0]);
 }
 
-Common::SeekableReadStreamEndian *Archive::getResource(uint32 tag, uint16 id) {
+Common::SeekableReadStreamEndian *Archive::getResource(uint32 tag, uint32 id) {
 	if (!_types.contains(tag))
 		error("Archive::getResource(): Archive does not contain '%s' %d", tag2str(tag), id);
 
@@ -164,7 +165,7 @@ Common::SeekableReadStreamEndian *Archive::getResource(uint32 tag, uint16 id) {
 	return new Common::SeekableReadStreamEndianWrapper(stream, _isBigEndian, DisposeAfterUse::YES);
 }
 
-Resource Archive::getResourceDetail(uint32 tag, uint16 id) {
+Resource Archive::getResourceDetail(uint32 tag, uint32 id) {
 	if (!_types.contains(tag))
 		error("Archive::getResourceDetail(): Archive does not contain '%s' %d", tag2str(tag), id);
 
@@ -176,7 +177,7 @@ Resource Archive::getResourceDetail(uint32 tag, uint16 id) {
 	return resMap[id];
 }
 
-uint32 Archive::getOffset(uint32 tag, uint16 id) const {
+uint32 Archive::getOffset(uint32 tag, uint32 id) const {
 	if (!_types.contains(tag))
 		error("Archive::getOffset(): Archive does not contain '%s' %d", tag2str(tag), id);
 
@@ -188,7 +189,7 @@ uint32 Archive::getOffset(uint32 tag, uint16 id) const {
 	return resMap[id].offset;
 }
 
-uint Archive::getResourceSize(uint32 tag, uint16 id) const {
+uint Archive::getResourceSize(uint32 tag, uint32 id) const {
 	if (!_types.contains(tag))
 		error("Archive::getResourceSize(): Archive does not contain '%s' %d", tag2str(tag), id);
 
@@ -213,7 +214,7 @@ uint16 Archive::findResourceID(uint32 tag, const Common::String &resName, bool i
 	return 0xFFFF;
 }
 
-Common::String Archive::getName(uint32 tag, uint16 id) const {
+Common::String Archive::getName(uint32 tag, uint32 id) const {
 	if (!_types.contains(tag))
 		error("Archive::getName(): Archive does not contain '%s' %d", tag2str(tag), id);
 
@@ -246,8 +247,8 @@ Common::Array<uint32> Archive::getResourceTypeList() const {
 	return typeList;
 }
 
-Common::Array<uint16> Archive::getResourceIDList(uint32 type) const {
-	Common::Array<uint16> idList;
+Common::Array<uint32> Archive::getResourceIDList(uint32 type) const {
+	Common::Array<uint32> idList;
 
 	if (!_types.contains(type))
 		return idList;
@@ -338,7 +339,8 @@ bool MacArchive::openFile(const Common::Path &path) {
 
 	_resFork = new Common::MacResManager();
 
-	if (path.empty() || !_resFork->open(path) || !_resFork->hasResFork()) {
+	// VideoWorks keeps the score in the data fork, a movie with shapes only has no resources
+	if (path.empty() || !_resFork->open(path) || (!_resFork->hasResFork() && g_director->getVersion() >= 100 && !Overview::isOverview(path))) {
 		close();
 		return false;
 	}
@@ -423,7 +425,7 @@ void MacArchive::readTags() {
 	}
 }
 
-Common::SeekableReadStreamEndian *MacArchive::getResource(uint32 tag, uint16 id) {
+Common::SeekableReadStreamEndian *MacArchive::getResource(uint32 tag, uint32 id) {
 	assert(_resFork);
 	Common::SeekableReadStream *stream = _resFork->getResource(tag, id);
 
@@ -434,6 +436,13 @@ Common::SeekableReadStreamEndian *MacArchive::getResource(uint32 tag, uint16 id)
 	_types[tag][id].accessed = true; // Mark it as accessed
 
 	return new Common::SeekableReadStreamEndianWrapper(stream, true, DisposeAfterUse::YES);
+}
+
+Common::SeekableReadStream *MacArchive::getDataFork() {
+	assert(_resFork);
+	if (Overview::isOverview(_resFork->getBaseFileName()))	// An overview is loaded as an empty movie
+		return nullptr;
+	return Common::MacResManager::openFileOrDataFork(_resFork->getBaseFileName());
 }
 
 Common::String MacArchive::formatArchiveInfo() {
@@ -540,7 +549,7 @@ bool RIFFArchive::openStream(Common::SeekableReadStream *stream, uint32 startOff
 	return true;
 }
 
-Common::SeekableReadStreamEndian *RIFFArchive::getResource(uint32 tag, uint16 id) {
+Common::SeekableReadStreamEndian *RIFFArchive::getResource(uint32 tag, uint32 id) {
 	if (!_types.contains(tag))
 		error("RIFFArchive::getResource(): Archive does not contain '%s' %d", tag2str(tag), id);
 
@@ -727,7 +736,7 @@ bool RIFXArchive::openStream(Common::SeekableReadStream *stream, uint32 startOff
 	if (_rifxType == MKTAG('A', 'P', 'P', 'L')) {
 		if (hasResource(MKTAG('F', 'i', 'l', 'e'), -1)) {
 			// Replace this archive with the embedded archive.
-			Common::Array<uint16> subFiles = getResourceIDList(MKTAG('F', 'i', 'l', 'e'));
+			Common::Array<uint32> subFiles = getResourceIDList(MKTAG('F', 'i', 'l', 'e'));
 			uint numFile;
 			int32 fileOffset = 0;
 			for (numFile = 0; numFile < subFiles.size(); numFile++) {
@@ -1090,7 +1099,7 @@ void RIFXArchive::readKeyTable(Common::SeekableReadStreamEndian &keyStream) {
 
 	ResourceMap &castResMap = _types[MKTAG('C', 'A', 'S', 't')];
 
-	for (uint16 i = 0; i < _keyTableUsedCount; i++) {
+	for (uint32 i = 0; i < _keyTableUsedCount; i++) {
 		uint32 childIndex = keyStream.readUint32();
 		uint32 parentIndex = keyStream.readUint32();
 		uint32 childTag = keyStream.readUint32();
@@ -1148,11 +1157,11 @@ Common::SeekableReadStreamEndian *RIFXArchive::getFirstResource(uint32 tag, uint
 }
 
 
-Common::SeekableReadStreamEndian *RIFXArchive::getResource(uint32 tag, uint16 id) {
+Common::SeekableReadStreamEndian *RIFXArchive::getResource(uint32 tag, uint32 id) {
 	return getResource(tag, id, false);
 }
 
-Common::SeekableReadStreamEndian *RIFXArchive::getResource(uint32 tag, uint16 id, bool fileEndianness) {
+Common::SeekableReadStreamEndian *RIFXArchive::getResource(uint32 tag, uint32 id, bool fileEndianness) {
 	if (!_types.contains(tag))
 		error("RIFXArchive::getResource(): Archive does not contain '%s' %d", tag2str(tag), id);
 
@@ -1172,9 +1181,10 @@ Common::SeekableReadStreamEndian *RIFXArchive::getResource(uint32 tag, uint16 id
 		} else {
 			// Only inflate resources whose Fcdr compression type is zlib; fontmap,
 			// null-compressed and SWA resources are stored verbatim.
+			// The compressed data may have the same size by chance.
 			bool zlib = res.size != res.uncompSize;
-			if (res.compressionType < _fcdrZlibTypes.size())
-				zlib = zlib && _fcdrZlibTypes[res.compressionType];
+			if (res.uncompSize && res.compressionType < _fcdrZlibTypes.size())
+				zlib = _fcdrZlibTypes[res.compressionType];
 
 			if (!zlib) {
 				auto rawStream = new Common::SeekableSubReadStream(_stream, _ilsBodyOffset + res.offset, _ilsBodyOffset + res.offset + res.size, DisposeAfterUse::NO);
@@ -1202,7 +1212,7 @@ Common::SeekableReadStreamEndian *RIFXArchive::getResource(uint32 tag, uint16 id
 	return new Common::SeekableReadStreamEndianWrapper(stream, bigEndian, DisposeAfterUse::YES);
 }
 
-Resource RIFXArchive::getResourceDetail(uint32 tag, uint16 id) {
+Resource RIFXArchive::getResourceDetail(uint32 tag, uint32 id) {
 	if (!_types.contains(tag))
 		error("RIFXArchive::getResourceDetail(): Archive does not contain '%s' %d", tag2str(tag), id);
 

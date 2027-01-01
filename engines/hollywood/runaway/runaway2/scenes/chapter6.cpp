@@ -24,140 +24,19 @@
 namespace Hollywood {
 namespace Runaway2 {
 
-void RunawayEngine::enterChapterSix(uint entry) {
-	switch (_room->id) {
-	case kCabin: enterCabin(entry); break;
-	case kBalcony: enterBalcony(entry); break;
-	case kPassage: enterPassage(entry); break;
-	case kOffice: enterOffice(); break;
-	case kTreasure: enterTreasure(); break;
-	case kGlobe:
-		_position = Common::Point(512, 400);
-		setFlag(kGlobeStep, 0);
-		break;
-	default: break;
+void RunawayEngine::playHoundTune() {
+	// The first seven parts can also be heard from the passage. The eighth
+	// waits for Brian to enter the office. Later refrains never repeat in a row.
+	const uint part = flag(kHoundTune);
+	if (part < 7 || (part == 7 && _room->id == kOffice)) {
+		_audio.playHumming(20 + part);
+		setFlag(kHoundTune, part + 1);
+		setFlag(kHoundRefrain, 0);
+	} else {
+		const bool refrain = !flag(kHoundRefrain) && randomVariant(2);
+		_audio.playHumming(refrain ? 26 + randomVariant(3) : 20 + randomVariant(6));
+		setFlag(kHoundRefrain, refrain);
 	}
-}
-
-void RunawayEngine::chapterSixCues(uint first, uint last) {
-	static const FootstepCue steps[] = {
-		{kBalcony, 40, 5, 512, 0, {20, 44, 290, 291}},
-		{kPassage, 27, 5, 600, 150, {75}},
-		{kPassage, 15, 5, 100, 150, {6, 12, 18, 24, 27}},
-		{kPassage, 15, 5, 400, 150, {42, 50, 57, 63, 67}},
-		{kTreasure, 5, 14, -1, 0, {5, 10, 15}},
-		{kTreasure, 6, 14, -1, 0, {5, 9, 13, 17, 21, 25, 29, 32, 36, 41, 45, 49, 53, 57, 61, 65, 68}},
-		{kTreasure, 8, 14, -1, 0, {5, 9, 13, 17, 21, 25, 29, 32, 36, 41, 45, 49, 53, 57, 61, 65, 68, 72}},
-		{kTreasure, 9, 14, -1, 0, {5, 10, 15}},
-		{kTreasure, 11, 14, -1, 0, {5, 9, 13, 17, 21, 25, 29, 32, 36, 41, 45, 49, 53, 57, 61, 65, 68}},
-		{kTreasure, 14, 14, -1, 0, {5, 9, 13, 17, 21, 25, 29, 32, 36, 41, 45, 49, 53, 57, 61, 65, 68}},
-		{kTreasure, 15, 14, -1, 0, {5, 9, 13}}
-	};
-	playFootstepCues(steps, ARRAYSIZE(steps), first, last);
-
-	static const AnimationCue cues[] = {
-		{kCabin, 18, 13, 37, 1}, {kCabin, 18, 45, 38, 1},
-		{kCabin, 22, 49, 128, 1}, {kCabin, 23, 38, 34, 3},
-		{kCabin, 24, 2, 31, 1}, {kCabin, 24, 11, 32, 1}, {kCabin, 24, 18, 33, 1},
-		{kCabin, 28, 280, 60, 1}, {kCabin, 30, 161, 61, 1},
-		{kCabin, 33, 10, 132, 1}, {kCabin, 33, 36, 133, 1},
-		{kCabin, 34, 15, 130, 1}, {kCabin, 34, 98, 131, 1},
-		{kBalcony, 30, 41, 141, 3}, {kBalcony, 30, 50, 141, 3},
-		{kBalcony, 30, 69, 141, 3}, {kBalcony, 30, 79, 141, 3},
-		{kBalcony, 32, 28, 144, 3}, {kBalcony, 32, 40, 144, 3}, {kBalcony, 32, 71, 147, 1},
-		{kBalcony, 34, 20, 140, 1}, {kBalcony, 34, 47, 141, 3},
-		{kBalcony, 34, 61, 141, 3}, {kBalcony, 34, 76, 141, 3},
-		{kBalcony, 36, 24, 144, 3}, {kBalcony, 36, 35, 147, 1},
-		{kBalcony, 40, 90, 93, 1}, {kBalcony, 40, 143, 93, 1}, {kBalcony, 40, 163, 95, 1},
-		{kPassage, 12, 0, 70, 1}, {kPassage, 39, 20, 70, 1},
-		{kPassage, 25, 16, 129, 1}, {kPassage, 25, 36, 121, 1}, {kPassage, 25, 38, 123, 1},
-		{kPassage, 25, 41, 121, 1}, {kPassage, 25, 46, 121, 1}, {kPassage, 25, 49, 127, 1},
-		{kOffice, 4, 100, 93, 1}, {kOffice, 4, 122, 94, 1}, {kOffice, 4, 125, 95, 1},
-		{kOffice, 4, 142, 94, 1}, {kOffice, 4, 321, 91, 1}, {kOffice, 4, 342, 90, 1},
-		{kOffice, 4, 363, 92, 1}, {kOffice, 8, 5, 161, 1}, {kOffice, 8, 61, 162, 1},
-		{kOffice, 8, 69, 92, 1}, {kOffice, 11, 14, 96, 1}, {kOffice, 11, 95, 92, 1}
-	};
-	playAnimationCues(cues, ARRAYSIZE(cues), first, last);
-}
-
-void RunawayEngine::drawChapterSix() {
-	switch (_room->id) {
-	case kCabin: drawCabin(); break;
-	case kBalcony: drawBalcony(); break;
-	case kPassage: drawPassage(); break;
-	case kOffice: drawOffice(); break;
-	case kTreasure: drawTreasure(); break;
-	case kGlobe: drawGlobe(); break;
-	default: break;
-	}
-}
-
-byte RunawayEngine::chapterSixHotspot(byte id) const {
-	switch (_room->id) {
-	case kCabin:
-		if (!flag(kFree) && (id == 7 || id == 16 || id == 22))
-			return 0;
-		if (id == 19 || id == 23)
-			return (flag(kFree) ? id == 23 : id == 19) ? 19 : 0;
-		if ((id == 4 && flag(kTookGrog)) || (id == 5 && flag(kTookWeight)) ||
-				(id == 6 && flag(kTookOpener)) || (id == 18 && flag(kRemovedNail)))
-			return 0;
-		if (id == 20 && !flag(kLoadedDragon))
-			return 11;
-		break;
-	case kBalcony:
-		if (id == 5 && flag(kPiratesGone)) return 4;
-		if (id == 11) return flag(kSill) == 2 ? 8 : 2;
-		if (id == 12) return !flag(kSill) && flag(kSawWindow) ? 8 : 0;
-		break;
-	case kPassage:
-		if (id == 5 || id == 12)
-			return flag(kTrap) == 1 && _npcFrame ? 5 : id == 5 ? 4 : 0;
-		if (id == 11 && !flag(kWeightInPassage)) return 0;
-		break;
-	case kTreasure:
-		if (!flag(kGallery) && (id == 1 || (id >= 6 && id <= 11))) return 0;
-		if (id == 12 || id == 13) return flag(kLootedHold) ? id - 8 : 2;
-		if (id == 2 && flag(kLootedHold)) return 0;
-		if (id == 3 && !flag(kLootedHold)) return 2;
-		if (id == 3 && flag(kGallery)) return 0;
-		if (id == 3 && has(kFunnel)) return 0;
-		break;
-	default: break;
-	}
-	return hotspot(id) ? id : 0;
-}
-
-const char *RunawayEngine::chapterSixCaption(byte id, bool use) const {
-	switch (_room->id) {
-	case kCabin:
-		if (id == 7 && use && flag(kDrawersOpen)) return "CLOSE #";
-		if (id == 8 && use && flag(kFree)) {
-			static const char *const verbs[] = {
-				"TAKE THE CHESS BOARD TABLE", "STEAL A CHESS PIECE",
-				"PLAY CHESS", "MOVE WHITE PIECES AND CHECKMATE IN THREE MOVES"
-			};
-			return verbs[_cabinActions.chess];
-		}
-		if (id == 11 && !use && flag(kDoorOpen)) return "CLOSE THE DOOR";
-		if (id == 15 && !use && flag(kMetCamille) && _cabinActions.camille == 2)
-			return "ADMIRE MADEMOISELLE CAMILLE'S SKILL WITH THE QUILL AND INKWELL";
-		if (id == 19 && use && flag(kFree))
-			return _cabinActions.shackles ? "GET SHACKLES" : "SHACKLE UP AGAIN";
-		break;
-	case kPassage:
-		if (id == 4 && use && !flag(kVisitedHold)) return "OPEN THE DOOR";
-		break;
-	case kTreasure:
-		if ((id == 4 || id == 5) && use && !flag(kGallery)) return "GO UP THE STAIRS";
-		break;
-	case kGlobe:
-		if (flag(kFedParrot) == 5)
-			return id == 1 ? "SPIN GLOBE TO THE EAST" : id == 2 ? "SPIN GLOBE TO THE WEST" : "GIVE UP";
-		return "#";
-	default: break;
-	}
-	return nullptr;
 }
 
 const char *RunawayEngine::chapterSixItem(byte id) const {
@@ -226,7 +105,7 @@ void RunawayEngine::inspectChapterSix(Item item) {
 	hideItem(false);
 }
 
-RunawayEngine::Combination RunawayEngine::chapterSixCombination(Item first, Item second) const {
+Combination RunawayEngine::chapterSixCombination(Item first, Item second) const {
 	// Keep the original action numbers together with the cursor text for each pair.
 	const Item a = MIN(first, second), b = MAX(first, second);
 	if (a == kDemonDog && b == kSoap)
@@ -292,90 +171,6 @@ void RunawayEngine::chapterSixItemResponse(uint action) {
 	case 71:
 		sayGlobal(2);
 		break;
-	}
-}
-
-void RunawayEngine::beginPirateDialogue() {
-	switch (_room->id) {
-	case kCabin:
-		enableQuestion(10, !flag(kFree));
-		enableQuestion(flag(kAskedCamille) ? 12 : 11);
-		enableQuestion(15, flag(kAskedParrot));
-		enableQuestion(16, flag(kCamilleStory));
-		if (flag(kSawBalcony)) {
-			enableQuestion(flag(kAskedShip) && !randomVariant(4) ? 21 : 18);
-			enableQuestion(!flag(kAskedParrot) || !randomVariant(4) ? 72 : 73);
-		} else {
-			enableQuestion(73);
-		}
-		if (flag(kAskedParrot) && randomVariant(4))
-			enableQuestion(74);
-		if (flag(kFree) || flag(kAskedParrot)) {
-			const byte prompts = flag(kParrotPrompts);
-			enableQuestion(!prompts ? 2 : prompts == 2 && randomVariant(2) ? 3 : 4);
-		}
-		break;
-	case kPassage: {
-		const uint count = _restoredContent && has(kPaperweight) ? 9 : 8;
-		for (int n = 0; n < 5; ) {
-			const uint i = randomVariant(count);
-			if (!_topics[i].available) {
-				_topics[i].available = true;
-				++n;
-			}
-		}
-		break;
-	}
-	case kOffice:
-		_crossedPirates = _crossingTime = 0;
-		// Only the introductory conversation starts with Brian choosing a pirate name.
-		_askAboutSong = _restoredContent && _page == 0;
-		enableQuestion(20, !flag(kAskedDuties));
-		enableQuestion(21, flag(kAskedDuties));
-		enableQuestion(22, flag(kAskedDuties) && !flag(kSignedCertificate));
-		enableQuestion(26, flag(kHeardRules) && !flag(kPassedQuiz));
-		enableQuestion(28, flag(kHeardRules) && !flag(kPassedQuiz));
-		enableQuestion(35, !flag(kHeardRules));
-		enableQuestion(36, flag(kPassedThirdQuestion) && !flag(kPassedQuiz));
-		enableQuestion(49, !flag(kSignedCertificate));
-		enableQuestion(50, flag(kAskedTests) && !flag(kSignedCertificate));
-		if (flag(kAskedDuties) && flag(kAskedTests) && !flag(kSignedCertificate)) {
-			setAnswer(22, 25);
-			setAnswer(49, 25);
-		}
-		if (flag(kStartedPirateQuiz)) {
-			setAnswer(28, 29);
-			setAnswer(76, 29);
-		}
-		if (flag(kAskedGrogRules) && randomVariant(2))
-			setAnswer(46, 47);
-		break;
-	default: break;
-	}
-}
-
-void RunawayEngine::choosePirateTopic(const Topic &topic) {
-	if (_room->id == kCabin)
-		talkInCabin(topic);
-	else if (_room->id == kPassage) {
-		say(80, topic.question);
-		if (topic.slot != 9) {
-			const uint response = randomVariant(3);
-			if (response < 2)
-				reply(90, response);
-			else
-				reply(0, 7);
-			const uint retort = randomVariant(3);
-			if (retort < 2)
-				say(80, 10 + retort);
-			else
-				say(0, 8);
-		}
-		setFlag(kGuardReply, topic.slot != 9);
-		animate(9, 40, 55);
-		goTo(5012);
-	} else {
-		talkToHound(topic);
 	}
 }
 

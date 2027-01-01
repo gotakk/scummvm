@@ -29,12 +29,14 @@
 #include "graphics/macgui/macwindowmanager.h"
 
 #include "director/director.h"
+#include "director/accelerator.h"
 #include "director/archive.h"
 #include "director/cast.h"
 #include "director/movie.h"
 #include "director/score.h"
 #include "director/window.h"
 #include "director/castmember/castmember.h"
+#include "director/lingo/lingo-values.h"
 
 namespace Director {
 
@@ -49,12 +51,15 @@ Movie::Movie(Window *window) {
 	_stageColor = _vm->_wm->_colorWhite;
 
 	_lastClickedSpriteId = 0;
+	_controlBarChannel = -1;
+	_controlBarDragged = false;
 	_currentSpriteNum = 0;
 	_currentEditableTextChannel = 0;
 	_lastEventTime = _vm->getMacTicks();
 	_lastKeyTime = _lastEventTime;
 	_lastClickTime = _lastEventTime;
 	_lastClickTime2 = 0;
+	_lastClickReset = _lastEventTime;
 	_lastMousePos = Common::Point(0, 0);
 	_lastRollTime = _lastEventTime;
 	_lastTimerReset = _lastEventTime;
@@ -64,6 +69,7 @@ Movie::Movie(Window *window) {
 
 	_currentDraggedChannel = nullptr;
 	_currentHiliteChannelId = 0;
+	_currentMouseDownChannelId = 0;
 	_mouseDownWasInButton = false;
 	_lastEnteredChannelId = 0;
 	_currentHoveredSpriteId = 0;
@@ -72,6 +78,9 @@ Movie::Movie(Window *window) {
 	_platform = Common::kPlatformMacintosh;
 	_allowOutdatedLingo = false;
 	_remapPalettesWhenNeeded = false;
+	_updateMovieEnabled = false;
+	_executionStyle10 = false;
+	_preLoadEventAbort = false;
 
 	_movieArchive = nullptr;
 
@@ -83,15 +92,7 @@ Movie::Movie(Window *window) {
 	_selEnd = -1;
 	_selStart = -1;
 
-	_checkBoxType = 0;
-	_checkBoxAccess = 0;
-
 	_lastTimeOut = _lastEventTime;
-	_timeOutLength = 10800;	// D4 dictionary p297, default value is 3minutes
-	// default value of keydown and mouse is true, for timeOutPlay is false. check D4 dictionary p297
-	_timeOutKeyDown = true;
-	_timeOutMouse = true;
-	_timeOutPlay = false;
 
 	_isBeepOn = false; // Beep is off by default in the original
 }
@@ -143,6 +144,10 @@ void Movie::setArchive(Common::SharedPtr<Archive> archive) {
 	// Frame Labels
 	if ((r = archive->getMovieResourceIfPresent(MKTAG('V', 'W', 'L', 'B')))) {
 		_score->loadLabels(*r);
+		delete r;
+	}
+	if ((r = archive->getMovieResourceIfPresent(MKTAG('C', 'h', 'a', 'n')))) {
+		_score->loadChannelNames(*r);
 		delete r;
 	}
 }
@@ -200,11 +205,12 @@ void Movie::loadCastLibMapping(Common::SeekableReadStreamEndian &stream) {
 			}
 		}
 
+		int preLoadMode = 0;
 		if (itemsPerCast >= 3) {
 			itemSpan(base + 3, start, end);
 			if (end - start >= 2) {
 				stream.seek(itemsBase + start);
-				stream.readUint16(); // preload settings; unused
+				preLoadMode = stream.readUint16();
 			}
 		}
 
@@ -245,6 +251,7 @@ void Movie::loadCastLibMapping(Common::SeekableReadStreamEndian &stream) {
 			_casts.setVal(libId, cast);
 		}
 		_castNames[name] = libId;
+		cast->_preLoadMode = preLoadMode;
 		cast->setArchive(castArchive);
 		// For multiple internal casts, inject the cast array start and end indexes,
 		// as the single pair in the config chunk won't be correct.
@@ -256,6 +263,43 @@ void Movie::loadCastLibMapping(Common::SeekableReadStreamEndian &stream) {
 	return;
 }
 
+// The Xtras which the movie needs. A projector contains them, there are no files of them then
+void Movie::loadXtraList(Common::SeekableReadStreamEndian &stream) {
+	enum {
+		kInProjector = 0x10,
+		kFileNameTag = 6
+	};
+	stream.readUint32BE();	// Version and flags
+	const uint32 count = stream.readUint32BE();
+	for (uint32 i = 0; i < count && !stream.eos(); i++) {
+		const uint32 size = stream.readUint32BE();
+		const int64 start = stream.pos(), end = start + size;
+		if (end > stream.size())
+			break;
+		const uint32 listOffset = stream.readUint32BE();
+		const uint32 flags = stream.readUint32BE();
+
+		// Strings for each platform, their offsets are first
+		stream.seek(start + listOffset);
+		const uint16 numStrings = stream.readUint16BE();
+		Common::Array<uint32> offsets;
+		for (uint j = 0; j <= numStrings && stream.pos() < end; j++)
+			offsets.push_back(stream.readUint32BE());
+		const int64 data = stream.pos();
+		for (uint j = 0; j < numStrings && j < offsets.size() && (flags & kInProjector); j++) {
+			if (data + offsets[j] + 3 > end)
+				break;
+			stream.seek(data + offsets[j]);
+			const byte tag = stream.readByte();
+			stream.readByte();	// Platform
+			const Common::String name = g_lingo->normalizeXLibName(stream.readPascalString());
+			if (tag == kFileNameTag && (g_lingo->_xlibTypes.getValOrDefault(name, 0) & kXtraObj))
+				g_lingo->openXLib(name, kXtraObj, Common::Path());
+		}
+		stream.seek(end);
+	}
+}
+
 bool Movie::loadArchive() {
 	Common::SeekableReadStreamEndian *r = nullptr;
 
@@ -263,11 +307,22 @@ bool Movie::loadArchive() {
 	if (!_cast->loadConfig())
 		return false;
 
+	if (_cast->_version >= kFileVer800) {
+		_imageCompression = _cast->_field17;
+		_imageQuality = _cast->_field26;
+	}
+
+	if ((r = _movieArchive->getMovieResourceIfPresent(MKTAG('X', 'T', 'R', 'l'))) != nullptr) {
+		loadXtraList(*r);
+		delete r;
+	}
+
 	_version = _cast->_version;
 	_platform = _cast->_platform;
 	_movieRect = _cast->_movieRect;
 	_score->_currentFrameRate = _cast->_frameRate;
-	_stageColor = _vm->transformColor(_cast->_stageColor);
+	_score->_frameTicks = _cast->_frameTicks;
+	_stageColor = _cast->getStageColor();
 	// Wait to handle _stageColor until palette is loaded in loadCast...
 
 	// File Info
@@ -276,19 +331,27 @@ bool Movie::loadArchive() {
 		delete r;
 	}
 
+	// In high color, the color numbers in the cast and in the score are converted
+	// while loading, which needs the palette. It can also be a member of the cast.
+	const bool needsPalette = !_isEmbedded && _window == _vm->getStage() && _vm->_pixelformat.bytesPerPixel != 1;
+	if (needsPalette && _vm->hasPalette(_cast->_defaultPalette))
+		_vm->setPalette(_cast->_defaultPalette);
+
 	// Cast
 	for (auto &it : _casts) {
 		if (it._value != _cast)
 			it._value->loadConfig();
 		it._value->loadCast();
 	}
-	_stageColor = _vm->transformColor(_cast->_stageColor);
 	// Need to check if the default palette is valid; if not, assume it's the Mac one.
 	if (g_director->hasPalette(_cast->_defaultPalette)) {
 		_defaultPalette = _cast->_defaultPalette;
 	} else {
 		_defaultPalette = CastMemberID(kClutSystemMac, -1);
 	}
+	if (needsPalette)
+		_vm->setPalette(_defaultPalette);
+	_stageColor = _cast->getStageColor();
 	if (!_isEmbedded)
 		g_director->_lastPalette = CastMemberID();
 
@@ -301,7 +364,16 @@ bool Movie::loadArchive() {
 	if (!_isEmbedded && (_window == _vm->getStage() || windowSizeIsDefault)) {
 		if (_window->getSurface()->w != _movieRect.width() || _window->getSurface()->h != _movieRect.height()) {
 			_window->resizeInner(_movieRect.width(), _movieRect.height());
-			recenter = true;
+			if (_window == _vm->getStage()) {
+				recenter = true;
+			} else {
+				// The movie file has the position on the screen. Without a desktop our screen is only the stage
+				Common::Point pos(_movieRect.left, _movieRect.top);
+				Movie *stageMovie = _vm->getStage()->getCurrentMovie();
+				if (!g_director->desktopEnabled() && stageMovie)
+					pos -= Common::Point(stageMovie->_movieRect.left, stageMovie->_movieRect.top);
+				_window->moveInner(pos);
+			}
 		}
 	}
 
@@ -322,9 +394,16 @@ bool Movie::loadArchive() {
 
 	if (!_isEmbedded)
 		_window->setStageColor(_stageColor, true);
+	if (!_isEmbedded && _cast->_D7stageColorIsRGB)
+		_window->setBgColor(ColorObject(_cast->_D7stageColorR, _cast->_D7stageColorG, _cast->_D7stageColorB));
 
 	// Score
-	if (!(r = _movieArchive->getMovieResourceIfPresent(MKTAG('V', 'W', 'S', 'C')))) {
+	r = _movieArchive->getMovieResourceIfPresent(MKTAG('V', 'W', 'S', 'C'));
+	if (!r && _cast->_accelerator)
+		r = _cast->_accelerator->getScore();
+	else if (!r && _version < kFileVer100)
+		r = _cast->getScoreVW();
+	if (!r) {
 		warning("Movie::loadArchive(): No VWSC resource, injecting a blank score with 1 frame");
 		if (_version < kFileVer400) {
 			r = new Common::MemoryReadStreamEndian(kBlankScoreD2, sizeof(kBlankScoreD2), true);
@@ -337,6 +416,20 @@ bool Movie::loadArchive() {
 
 	_score->loadFrames(*r, _version);
 	delete r;
+
+	if (_version == kFileVer020) {
+		if ((r = _movieArchive->getMovieResourceIfPresent(MKTAG('M', 'A', 'R', 'K'))) != nullptr) {
+			_score->loadLabelsVW(*r);
+			delete r;
+		}
+		_score->loadActionsVW();
+	}
+
+	// Recorded times of the frames, Director 4 ignores them
+	if (_vm->getVersion() < 400 && (r = _movieArchive->getMovieResourceIfPresent(MKTAG('V', 'W', 't', 'c'))) != nullptr) {
+		_score->loadFrameTimes(*r);
+		delete r;
+	}
 
 	// Action list
 	if ((r = _movieArchive->getMovieResourceIfPresent(MKTAG('V', 'W', 'A', 'C'))) != nullptr) {
@@ -375,6 +468,8 @@ InfoEntries Movie::loadInfoEntries(Common::SeekableReadStreamEndian &stream, uin
 
 	if (version >= kFileVer400)
 		res.scriptId = stream.readUint32();
+	while (version >= kFileVer400 && stream.pos() < offset && !stream.eos())
+		res.unknown.push_back(stream.readByte());
 
 	stream.seek(offset);
 	uint16 count = stream.readUint16();
@@ -404,27 +499,6 @@ InfoEntries Movie::loadInfoEntries(Common::SeekableReadStreamEndian &stream, uin
 	return res;
 }
 
-void Movie::saveInfoEntries(Common::SeekableWriteStream *writeStream, InfoEntries info) {
-	// The writing functionality was intrioduced in Director 4
-	writeStream->writeUint32BE(20);				// offset: d4 and up movies is always 20
-	writeStream->writeUint32BE(info.unk1);
-	writeStream->writeUint32BE(info.unk2);
-	writeStream->writeUint32BE(info.flags);
-	writeStream->writeUint32BE(info.scriptId);
-	writeStream->writeUint16BE(info.strings.size());		// count of strings in the info
-
-	uint32 length = 0;
-	writeStream->writeUint32BE(length);
-	for (uint16 i = 0; i < info.strings.size(); i++) {
-		length += info.strings[i].len;
-		writeStream->writeUint32BE(length);
-	}
-
-	for (uint16 i = 0; i < info.strings.size(); i++) {
-		writeStream->write(info.strings[i].data, info.strings[i].len);
-	}
-}
-
 void Movie::loadFileInfo(Common::SeekableReadStreamEndian &stream) {
 	debugC(2, kDebugLoading, "****** Loading FileInfo VWFI");
 
@@ -432,6 +506,13 @@ void Movie::loadFileInfo(Common::SeekableReadStreamEndian &stream) {
 
 	_allowOutdatedLingo = (fileInfo.flags & kMovieFlagAllowOutdatedLingo) != 0;
 	_remapPalettesWhenNeeded = (fileInfo.flags & kMovieFlagRemapPalettesWhenNeeded) != 0;
+	_executionStyle10 = _version >= kFileVer1000 && (fileInfo.flags & kMovieFlagExecutionStyle10) != 0;
+	_hasChangedScripts = _version >= kFileVer700 || (fileInfo.flags & kMovieFlagScriptsChanged) != 0;
+	// Later versions always begin with both of them off
+	if (_version < kFileVer700) {
+		_updateMovieEnabled = (fileInfo.flags & kMovieFlagUpdateMovieEnabled) != 0;
+		_preLoadEventAbort = (fileInfo.flags & kMovieFlagPreLoadEventAbort) != 0;
+	}
 
 	if (fileInfo.strings.size() >= 1)
 		_script = fileInfo.strings[0].readString(false);
@@ -448,6 +529,16 @@ void Movie::loadFileInfo(Common::SeekableReadStreamEndian &stream) {
 		_createdBy = fileInfo.strings[2].readString();
 	if (fileInfo.strings.size() >= 4)
 		_origDirectory = fileInfo.strings[3].readString();
+	_hasCopyrightInfo = fileInfo.strings.size() >= 8 && fileInfo.strings[7].len;
+	if (_hasCopyrightInfo)
+		_copyrightInfo = fileInfo.strings[7].readString();
+	_hasAboutInfo = fileInfo.strings.size() >= 9 && fileInfo.strings[8].len;
+	if (_hasAboutInfo)
+		_aboutInfo = fileInfo.strings[8].readString();
+	if (fileInfo.strings.size() >= 10 && _version >= kFileVer1000)
+		_windowTitle = fileInfo.strings[9].readString();
+	if (fileInfo.strings.size() >= 11 && _version >= kFileVer1000)
+		_windowTrayTooltip = fileInfo.strings[10].readString();
 
 	uint16 preload = 0;
 	if ((fileInfo.strings.size() >= 5) && fileInfo.strings[4].len) {
@@ -455,6 +546,8 @@ void Movie::loadFileInfo(Common::SeekableReadStreamEndian &stream) {
 			preload = READ_BE_INT16(fileInfo.strings[4].data);
 		else
 			preload = READ_LE_INT16(fileInfo.strings[4].data);
+		// Here 1 is before the first frame, which Lingo calls 2
+		_cast->_preLoadMode = preload ? 2 : 0;
 	}
 
 	if (debugChannelSet(3, kDebugLoading)) {
@@ -579,7 +672,7 @@ CastMember *Movie::getCastMember(CastMemberID memberID) {
 		if (result == nullptr && _sharedCast) {
 			result = _sharedCast->getCastMember(memberID.member);
 		}
-	} else if (memberID.castLib != 0) {
+	} else if (memberID.castLib != 0 && memberID.castLib != -1) {	// -1: the cast of a film loop, which it fills in after loading
 		warning("Movie::getCastMember: Unknown castLib %d", memberID.castLib);
 	}
 	return result;
@@ -624,8 +717,21 @@ CastMember* Movie::createOrReplaceCastMember(CastMemberID memberID, CastMember* 
 	return result;
 }
 
+bool Movie::hasInkLimitations() const {
+	const Cast *cast = getCast();
+	return !cast || cast->_version < kFileVer700 || (cast->_readRate & 1);
+}
+
+void Movie::setInkLimitations(bool isEnabled) {
+	Cast *cast = getCast();
+	// Older movies have the frame rate there
+	if (cast && cast->_version >= kFileVer700)
+		cast->_readRate = (cast->_readRate & ~1) | (isEnabled ? 1 : 0);
+}
+
 bool Movie::eraseCastMember(CastMemberID memberID) {
 	if (_casts.contains(memberID.castLib)) {
+		_casts.getVal(memberID.castLib)->removeMemberScript(memberID.member);
 		bool result = _casts.getVal(memberID.castLib)->eraseCastMember(memberID.member);
 		_score->refreshPointersForCastMemberID(memberID);
 		return result;
@@ -653,6 +759,10 @@ bool Movie::duplicateCastMember(CastMemberID source, CastMemberID target) {
 	}
 	if (!sourceCast) {
 		warning("Movie::duplicateCastMember(): couldn't find source cast member %s", source.asString().c_str());
+		// An empty place empties the target as well. After the last member, only D7 does this.
+		const bool isD7 = g_director->getVersion() >= 700 && g_director->getVersion() < 800;
+		if (_casts.contains(source.castLib) && source.member > 0 && (isD7 || source.member <= _casts[source.castLib]->getCastMaxID()))
+			return eraseCastMember(target);
 	} else if (!targetCast) {
 		warning("Movie::duplicateCastMember(): couldn't find destination castLib %d", target.castLib);
 	} else if (source == target) {
@@ -817,7 +927,7 @@ ScriptContext *Movie::getScriptContext(ScriptType type, CastMemberID id) {
 			result = _sharedCast->_lingoArchive->getScriptContext(type, id.member);
 		}
 	} else if (!id.isNull()) {
-		warning("Movie::getScriptContext: Unknown castLib %d", id.castLib);
+		warning("Movie::getScriptContext: Unknown castLib in %s", id.asString().c_str());
 	}
 	return result;
 }
@@ -843,6 +953,29 @@ Symbol Movie::getHandler(const Common::String &name, uint16 castLibHint) {
 		return _parentMovie->getHandler(name, castLibHint);
 
 	return Symbol();
+}
+
+static bool findMovieScriptHandler(LingoArchive *archive, const Common::String &name, Symbol &result) {
+	int32 found = 0;
+	for (auto &it : archive->scriptContexts[kMovieScript]) {
+		if (it._value && (result.type == VOIDSYM || it._key < found) && it._value->_functionHandlers.contains(name)) {
+			found = it._key;
+			result = it._value->_functionHandlers[name];
+		}
+	}
+	return result.type != VOIDSYM;
+}
+
+// Unlike getHandler(), this does not find the handlers of behaviors
+Symbol Movie::getMovieScriptHandler(const Common::String &name) {
+	Symbol result;
+	for (auto &it : _casts) {
+		if (findMovieScriptHandler(it._value->_lingoArchive, name, result))
+			return result;
+	}
+	if (_sharedCast && findMovieScriptHandler(_sharedCast->_lingoArchive, name, result))
+		return result;
+	return _parentMovie ? _parentMovie->getMovieScriptHandler(name) : result;
 }
 
 Common::String Movie::formatMovieInfo() {
@@ -874,17 +1007,6 @@ Common::String InfoEntry::readString(bool pascal) {
 	if (!movie || !movie->getCast())
 		return encodedStr; // no cast to decode against yet
 	return movie->getCast()->decodeString(encodedStr).encode(Common::kUtf8);
-}
-
-void InfoEntry::writeString(Common::String string, bool pascal) {
-	if (string.size() == 0) {
-		return;
-	}
-
-	data = (byte *)malloc(len);
-
-	uint16 start = pascal ? 1 : 0;
-	memcpy(data + start, string.c_str(), string.size());
 }
 
 } // End of namespace Director

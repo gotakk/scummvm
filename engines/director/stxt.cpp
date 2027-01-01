@@ -73,7 +73,7 @@ Stxt::Stxt(Cast *cast, Common::SeekableReadStreamEndian &textStream) : _cast(cas
 	Common::U32String logText;
 
 	while (formattingCount) {
-		uint16 currentFont = _style.fontId;
+		const FontStyle currentStyle = _style;
 		_style.read(textStream, _cast);
 
 		assert(prevPos <= _style.formatStartOffset);  // If this is triggered, we have to implement sorting
@@ -90,8 +90,7 @@ Stxt::Stxt(Cast *cast, Common::SeekableReadStreamEndian &textStream) : _cast(cas
 			prevPos++;
 		}
 		_rtext += textPart;
-		Common::CodePage encoding = detectFontEncoding(cast->_platform, currentFont);
-		Common::U32String u32TextPart(textPart, encoding);
+		Common::U32String u32TextPart = currentStyle.decode(textPart, _cast);
 		_ptext += u32TextPart;
 		_ftext += u32TextPart;
 		logText += Common::toPrintable(u32TextPart);
@@ -104,8 +103,7 @@ Stxt::Stxt(Cast *cast, Common::SeekableReadStreamEndian &textStream) : _cast(cas
 	}
 
 	_rtext += text;
-	Common::CodePage encoding = detectFontEncoding(cast->_platform, _style.fontId);
-	Common::U32String u32Text(text, encoding);
+	Common::U32String u32Text = _style.decode(text, _cast);
 	_ptext += u32Text;
 	_ftext += u32Text;
 	logText += Common::toPrintable(u32Text);
@@ -122,16 +120,17 @@ FontStyle::FontStyle() {
 	textSlant = 0;
 
 	fontSize = 12;
+	fileFontId = 0;
 
 	r = g = b = 0;
 }
 
 void FontStyle::read(Common::ReadStreamEndian &stream, Cast *cast) {
 	formatStartOffset = stream.readUint32();
-	uint16 originalHeight = height = stream.readUint16();
+	height = stream.readUint16();
 	ascent = stream.readUint16();
 
-	uint16 originalFontId = fontId = stream.readUint16();
+	fileFontId = stream.readUint16();
 	textSlant = stream.readByte();
 	stream.readByte(); // padding
 	fontSize = stream.readUint16();
@@ -140,16 +139,20 @@ void FontStyle::read(Common::ReadStreamEndian &stream, Cast *cast) {
 	g = stream.readUint16();
 	b = stream.readUint16();
 
-	if (cast->_fontMap.contains(originalFontId)) {
-		FontMapEntry *info = cast->_fontMap[originalFontId];
-		fontId = info->toFont;
-		if (info->sizeMap.contains(originalHeight)) {
-			height = info->sizeMap[height];
-		}
-	}
+	// Later versions replace the size before they look it up
+	if (!fontSize && g_director->getVersion() >= 700)
+		fontSize = 12;
+	fontId = cast->getMappedFont(fileFontId);
+	const FontMapEntry *entry = cast->_fontMap.getValOrDefault(fileFontId);
+	if (entry)
+		fontSize = entry->sizeMap.getValOrDefault(fontSize, fontSize);
 
-	debugC(3, kDebugLoading, "FontStyle::read(): formatStartOffset: %d, height: %d -> %d ascent: %d, fontId: %d -> %d, textSlant: %d, fontSize: %d, r: %x g: %x b: %x",
-			formatStartOffset, originalHeight, height, ascent, originalFontId, fontId, textSlant, fontSize, r, g, b);
+	debugC(3, kDebugLoading, "FontStyle::read(): formatStartOffset: %d, height: %d ascent: %d, fontId: %d -> %d, textSlant: %d, fontSize: %d, r: %x g: %x b: %x",
+			formatStartOffset, height, ascent, fileFontId, fontId, textSlant, fontSize, r, g, b);
+}
+
+Common::U32String FontStyle::decode(const Common::String &text, Cast *cast) const {
+	return cast->decodeFontText(text, fileFontId, fontId);
 }
 
 void FontStyle::write(Common::SeekableWriteStream *writeStream) {
@@ -159,7 +162,7 @@ void FontStyle::write(Common::SeekableWriteStream *writeStream) {
 	writeStream->writeUint32BE(formatStartOffset);
 	writeStream->writeUint16BE(height);
 	writeStream->writeUint16BE(ascent);
-	writeStream->writeUint16BE(fontId);
+	writeStream->writeUint16BE(fileFontId);
 
 	writeStream->writeByte(textSlant);
 	writeStream->writeByte(0);	// padding

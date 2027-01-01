@@ -47,10 +47,6 @@ bool readRunawayArtwork(ChunkArchive &archive, uint chunk, Common::Array<byte> &
 bool loadRunawaySurface(uint chunk, int width, int height, Graphics::ManagedSurface &surface);
 bool loadRunawaySurface(const Common::Path &path, int width, int height, Graphics::ManagedSurface &surface);
 bool loadRunawaySurface(ChunkArchive &archive, uint chunk, int width, int height, Graphics::ManagedSurface &surface);
-bool loadRunawayMask(ChunkArchive &archive, int width, int height, Common::Array<byte> &mask, Common::Array<byte> &maps, uint chunk = 1);
-bool decodeRunawayMask(const Common::Array<byte> &packed, int width, int height, Common::Array<byte> &mask);
-bool loadRunawayWalkMap(ChunkArchive &archive, int width, int height, Common::Array<byte> &mask, Common::Array<byte> &maps,
-	Common::Array<byte> &routes, uint maskChunk = 1, uint routeChunk = 3);
 byte findRunawayLight(Common::Point position, int width, const Common::Array<byte> &mask, const Common::Array<byte> &maps);
 bool applyRunawayPatch(const Common::Array<byte> &patch, Graphics::ManagedSurface &surface, int yOffset = 0, int xOffset = 0);
 
@@ -99,6 +95,7 @@ public:
 		// A depth layer hides the actor until his feet pass its Y threshold.
 		int16 depthY[10] = {0, 32767, 32767, 32767, 32767, 32767, 32767, 32767, 32767, 32767};
 		byte light[3] = {100, 100, 100};
+		byte shadowStrength = 100;
 		bool antialias = true;
 	};
 	bool load(Model model = kCabin);

@@ -30,7 +30,7 @@
 #include "director/movie.h"
 #include "director/images.h"
 #include "director/picture.h"
-#include "director/window.h"
+#include "director/shape-mask.h"
 #include "director/castmember/bitmap.h"
 
 namespace Director {
@@ -50,6 +50,42 @@ uint32 DirectorEngine::transformColor(uint32 color) {
 		return _wm->findBestColor((color >> 16) & 0xff, (color >> 8) & 0xff, color & 0xff);
 
 	return _wm->findBestColor(_currentPalette[color * 3], _currentPalette[color * 3 + 1], _currentPalette[color * 3 + 2]);
+}
+
+int DirectorEngine::getColorIndex(uint32 color) {
+	if (_pixelformat.bytesPerPixel == 1)
+		return color;
+
+	byte r, g, b;
+	_pixelformat.colorToRGB(color, r, g, b);
+	color = _pixelformat.RGBToColor(r, g, b);
+
+	// shortcut: of equal colors in the palette it is always the same one, as in
+	// Director for RGB colors: 0, which is white, or else the last. Sprites would
+	// have to keep the index they were given.
+	if (transformColor(0) == color)
+		return 0;
+	for (int i = 255; i > 0; i--)
+		if (transformColor(i) == color)
+			return i;
+
+	// The palette has changed since
+	return findColorIndex(r, g, b);
+}
+
+int DirectorEngine::findColorIndex(byte r, byte g, byte b) const {
+	int result = 0;
+	int best = std::numeric_limits<int>::max();
+	// Of equal ones it is 0, which is white, or else the last
+	for (int i = 0; i < 256 && (best || result); i++) {
+		const int dr = _currentPalette[i * 3] - r, dg = _currentPalette[i * 3 + 1] - g, db = _currentPalette[i * 3 + 2] - b;
+		const int distance = dr * dr + dg * dg + db * db;
+		if (distance <= best) {
+			best = distance;
+			result = i;
+		}
+	}
+	return result;
 }
 
 void DirectorEngine::loadPatterns() {
@@ -122,10 +158,12 @@ void DirectorEngine::loadDefaultPalettes() {
 	_loadedPalettes[CastMemberID(kClutVivid, -1)] = PaletteV4(CastMemberID(kClutVivid, -1), vividPalette, 256);
 	_loadedPalettes[CastMemberID(kClutNTSC, -1)] = PaletteV4(CastMemberID(kClutNTSC, -1), ntscPalette, 256);
 	_loadedPalettes[CastMemberID(kClutMetallic, -1)] = PaletteV4(CastMemberID(kClutMetallic, -1), metallicPalette, 256);
+	_loadedPalettes[CastMemberID(kClutWeb216, -1)] = PaletteV4(CastMemberID(kClutWeb216, -1), web216Palette, 256);
+	_loadedPalettes[CastMemberID(kClutVGA, -1)] = PaletteV4(CastMemberID(kClutVGA, -1), vgaPalette, 256);
 	_loadedPalettes[CastMemberID(kClutSystemWin, -1)] = PaletteV4(CastMemberID(kClutSystemWin, -1), winPalette, 256);
 	_loadedPalettes[CastMemberID(kClutSystemWinD5, -1)] = PaletteV4(CastMemberID(kClutSystemWinD5, -1), winD5Palette, 256);
 
-	_loaded16Palettes[CastMemberID(kClutSystemMac, -1)] = PaletteV4(CastMemberID(kClutSystemMac, -1), mac16Palette, 16);
+	setMac16Palette(nullptr);
 	_loaded16Palettes[CastMemberID(kClutRainbow, -1)] = PaletteV4(CastMemberID(kClutRainbow, -1), rainbow16Palette, 16);
 	_loaded16Palettes[CastMemberID(kClutGrayscale, -1)] = PaletteV4(CastMemberID(kClutGrayscale, -1), grayscale16Palette, 16);
 	_loaded16Palettes[CastMemberID(kClutPastels, -1)] = PaletteV4(CastMemberID(kClutPastels, -1), pastels16Palette, 16);
@@ -134,6 +172,8 @@ void DirectorEngine::loadDefaultPalettes() {
 	_loaded16Palettes[CastMemberID(kClutMetallic, -1)] = PaletteV4(CastMemberID(kClutMetallic, -1), metallic16Palette, 16);
 	_loaded16Palettes[CastMemberID(kClutSystemWin, -1)] = PaletteV4(CastMemberID(kClutSystemWin, -1), win16Palette, 16);
 	_loaded16Palettes[CastMemberID(kClutSystemWinD5, -1)] = PaletteV4(CastMemberID(kClutSystemWinD5, -1), winD516Palette, 16);
+	_loaded16Palettes[CastMemberID(kClutWeb216, -1)] = PaletteV4(CastMemberID(kClutWeb216, -1), web216_16Palette, 16);
+	_loaded16Palettes[CastMemberID(kClutVGA, -1)] = PaletteV4(CastMemberID(kClutVGA, -1), vga16Palette, 16);
 
 	_loaded4Palette = PaletteV4(CastMemberID(kClutGrayscale, -1), grayscale4Palette, 4);
 }
@@ -175,6 +215,15 @@ void DirectorEngine::addPalette(CastMemberID &id, const byte *palette, int lengt
 	memcpy(palCopy, palette, length * 3);
 
 	_loadedPalettes[id] = PaletteV4(id, palCopy, length);
+}
+
+// The colors of 4-bit bitmaps, nullptr: the default ones
+void DirectorEngine::setMac16Palette(const byte *palette) {
+	if (palette)
+		memcpy(_customMac16Palette, palette, sizeof(_customMac16Palette));
+	const byte *defaultPalette = getPlatform() == Common::kPlatformWindows && getVersion() < 500 ? mac16PaletteWinD4 : mac16Palette;
+	const CastMemberID id(kClutSystemMac, -1);
+	_loaded16Palettes[id] = PaletteV4(id, palette ? _customMac16Palette : defaultPalette, 16);
 }
 
 bool DirectorEngine::setPalette(const CastMemberID &id) {
@@ -252,12 +301,20 @@ void DirectorEngine::syncPalette() {
 		memcpy(paletteBuf, _currentPalette, _currentPaletteLength*3);
 	}
 
+	_wm->passPalette(paletteBuf, _currentPaletteLength);
+
+	if (_grayscale) {
+		// Only for the screen, the colors are still matched by the original palette
+		for (int i = 0; i < _currentPaletteLength; i++) {
+			byte *color = paletteBuf + i * 3;
+			color[0] = color[1] = color[2] = (color[0] * 299 + color[1] * 587 + color[2] * 114) / 1000;
+		}
+	}
+
 	if (_pixelformat.bytesPerPixel == 1) {
 		// Pass the palette to OSystem only for 8bpp mode
 		_system->getPaletteManager()->setPalette(paletteBuf, 0, _currentPaletteLength);
 	}
-
-	_wm->passPalette(paletteBuf, _currentPaletteLength);
 }
 
 void DirectorEngine::clearPalettes() {
@@ -285,23 +342,179 @@ void DirectorEngine::setCursor(DirectorCursor type) {
 }
 
 void DirectorEngine::draw() {
-	_wm->renderZoomBox(true);
 	_wm->draw();
 	g_system->updateScreen();
+}
+
+// QuickDraw has only 4 bits per component and takes the color with the fewest steps to it,
+// first the black at the end of the palette and then in the order of the palette
+void InverseTable::fillQuickDraw() {
+	byte cells[1 << 12];
+	for (int i = 0; i < ARRAYSIZE(cells); i++) {
+		int best = INT_MAX;
+		for (int j = -1; j < _size - 1 && best; j++) {
+			const byte index = j < 0 ? _size - 1 : j;
+			const byte *color = _palette + index * 3;
+			const int steps = ABS((color[0] >> 4) - (i >> 8)) + ABS((color[1] >> 4) - (i >> 4 & 15)) + ABS((color[2] >> 4) - (i & 15));
+			if (steps < best) {
+				best = steps;
+				cells[i] = index;
+			}
+		}
+	}
+
+	for (int i = 0; i < ARRAYSIZE(_table); i++)
+		_table[i] = cells[(i >> 11 & 15) << 8 | (i >> 6 & 15) << 4 | (i >> 1 & 15)];
+}
+
+const byte *InverseTable::update(const byte *palette, int size, bool isQuickDraw) {
+	if (size == _size && !memcmp(palette, _palette, size * 3))
+		return _table;
+	memcpy(_palette, palette, size * 3);
+	_size = size;
+
+	if (isQuickDraw) {
+		fillQuickDraw();
+		return _table;
+	}
+
+	// The one which comes first has an advantage. Later versions for Windows have the
+	// palette the other way around.
+	const bool isReversed = g_director->getPlatform() == Common::kPlatformWindows && g_director->getVersion() >= 800;
+
+	struct Box {
+		int low[3], high[3];
+		bool isLowActive[3], isHighActive[3];
+	};
+	Common::Array<Box> boxes(size);
+	Common::Array<bool> isUsed(ARRAYSIZE(_table), false);
+	auto paint = [&](const int *low, const int *high, byte index) {
+		bool isPainted = false;
+		for (int r = low[0]; r <= high[0]; r++) {
+			for (int g = low[1]; g <= high[1]; g++) {
+				for (int b = low[2]; b <= high[2]; b++) {
+					const int pos = r << 10 | g << 5 | b;
+					if (!isUsed[pos]) {
+						isUsed[pos] = isPainted = true;
+						_table[pos] = index;
+					}
+				}
+			}
+		}
+		return isPainted;
+	};
+
+	for (int i = 0; i < size; i++) {
+		const byte index = isReversed ? size - 1 - i : i;
+		Box &box = boxes[i];
+		for (int axis = 0; axis < 3; axis++) {
+			box.low[axis] = box.high[axis] = _palette[index * 3 + axis] >> 3;
+			box.isLowActive[axis] = box.isHighActive[axis] = true;
+		}
+		paint(box.low, box.high, index);
+	}
+
+	for (bool isActive = true; isActive;) {
+		isActive = false;
+		for (int i = 0; i < size; i++) {
+			const byte index = isReversed ? size - 1 - i : i;
+			Box &box = boxes[i];
+			for (int axis = 0; axis < 3; axis++) {
+				box.isLowActive[axis] = box.isLowActive[axis] && box.low[axis] > 0;
+				box.isHighActive[axis] = box.isHighActive[axis] && box.high[axis] < 31;
+				box.low[axis] -= box.isLowActive[axis];
+				box.high[axis] += box.isHighActive[axis];
+			}
+			for (int axis = 0; axis < 3; axis++) {
+				// Only the sides are new
+				int side[3] = { box.high[0], box.high[1], box.high[2] };
+				side[axis] = box.low[axis];
+				box.isLowActive[axis] = box.isLowActive[axis] && paint(box.low, side, index);
+				memcpy(side, box.low, sizeof(side));
+				side[axis] = box.high[axis];
+				box.isHighActive[axis] = box.isHighActive[axis] && paint(side, box.high, index);
+				isActive = isActive || box.isLowActive[axis] || box.isHighActive[axis];
+			}
+		}
+	}
+
+	_table[0] = size - 1;
+	_table[ARRAYSIZE(_table) - 1] = 0;
+	return _table;
+}
+
+const byte *DirectorEngine::getInverseTable() {
+	return _inverseTable.update(_currentPalette, _currentPaletteLength, hasQuickDrawInks());
+}
+
+// Later versions draw all inks themselves
+bool DirectorEngine::hasQuickDrawInks() const {
+	return getVersion() < 700 && (getPlatform() == Common::kPlatformMacintosh || getPlatform() == Common::kPlatformPippin);
+}
+
+byte tintColor(InkType ink, int src, int foreColor, int backColor) {
+	const int scale = backColor == 255 ? 256 : backColor;
+	return MIN((src * scale >> 8) + foreColor + (ink == kInkTypeLighten ? 256 - scale : 0), 255);
+}
+
+uint32 DirectorPlotData::findColor(byte r, byte g, byte b) {
+	if (dst->format.bytesPerPixel > 1)
+		return d->_wm->findBestColor(r, g, b);
+	if (!inverseTable)
+		inverseTable = d->getInverseTable();
+	return inverseTable[r >> 3 << 10 | g >> 3 << 5 | b >> 3];
 }
 
 template <typename T>
 class InkPrimitives final : public Graphics::Primitives {
 public:
-	constexpr InkPrimitives() {}
+	InkPrimitives() {}
 	void drawPoint(int x, int y, uint32 src, void *data) override;
 private:
+	// At 8 bits QuickDraw calculates with 16 bits per component, so there is a carry
+	const bool _hasCarry = sizeof(T) == 1 && g_director->hasQuickDrawInks();
+
+	inline byte add(int a, int b) const { return a + b + (_hasCarry && a + b > 0xff); }
+	inline byte subtract(int a, int b) const { return a - b - (_hasCarry && a < b); }
+
 	inline void decomposeColor(Graphics::MacWindowManager *wm, uint32 color, byte &r, byte &g, byte &b) {
 		if (sizeof(T) == sizeof(byte)) {
-			wm->getPaletteEntry(color, r, g, b);
+			// Not the palette of the window manager, which can have the gamma correction for the screen
+			const byte *entry = g_director->getPalette() + color * 3;
+			r = entry[0];
+			g = entry[1];
+			b = entry[2];
 		} else {
 			wm->_pixelformat.colorToRGB(color, r, g, b);
 		}
+	}
+
+	// With 8 bits Director 4 and 5 for Windows only replace black and white
+	bool isBlackAndWhiteOnly(DirectorPlotData *p) {
+		return sizeof(T) == 1 && p->d->getPlatform() == Common::kPlatformWindows && p->d->getVersion() < 600;
+	}
+
+	// Black becomes foreColor, white backColor. Everything between them is a mix, channel by channel.
+	uint32 colorize(DirectorPlotData *p, uint32 src, uint32 dst, bool isInverted = false) {
+		if (src == p->colorBlack || src == p->colorWhite)
+			return (src == p->colorBlack) != isInverted ? p->foreColor : p->backColor;
+		if (isBlackAndWhiteOnly(p))
+			return p->d->getVersion() < 500 && !isInverted ? dst : src;
+
+		byte r, g, b, rFore, gFore, bFore, rBack, gBack, bBack;
+		decomposeColor(p->d->_wm, src, r, g, b);
+		decomposeColor(p->d->_wm, isInverted ? p->backColor : p->foreColor, rFore, gFore, bFore);
+		decomposeColor(p->d->_wm, isInverted ? p->foreColor : p->backColor, rBack, gBack, bBack);
+		// Like QuickDraw: the white bits become those of the background color, the black ones those of the foreground color
+		return p->findColor((r & rBack) | (~r & rFore), (g & gBack) | (~g & gFore), (b & bBack) | (~b & bFore));
+	}
+
+	// The black bits of src become the ones of color, the white bits leave dst. For palette indexes black is 1.
+	T combineBits(DirectorPlotData *p, T src, T dst, uint32 color, bool isInverted = false) {
+		if (isBlackAndWhiteOnly(p))
+			return src == (isInverted ? p->colorWhite : p->colorBlack) ? color : dst;
+		const T mask = (sizeof(T) == 1) != isInverted ? src : (T)~src;
+		return (mask & color) | ((T)~mask & dst);
 	}
 };
 
@@ -339,15 +552,25 @@ void InkPrimitives<T>::drawPoint(int x, int y, uint32 src, void *data) {
 			return;
 		}
 
-		if (p->ms->tile) {
-			int x1 = (p->ms->tileRect->left + p->ms->pd->fillOriginX + x) % p->ms->tileRect->width();
-			if (x1 < 0)
-				x1 += p->ms->tileRect->width();
-			int y1 = (p->ms->tileRect->top  + p->ms->pd->fillOriginY + y) % p->ms->tileRect->height();
-			if (y1 < 0)
-				y1 += p->ms->tileRect->height();
+		const int pos = (y - p->destRect.top) * p->destRect.width() + x - p->destRect.left;
+		if (p->drawnPixels->get(pos))
+			return;
+		p->drawnPixels->set(pos);
 
-			src = p->ms->tile->_surface.getPixel(x1, y1);
+		if (p->ms->tile) {
+			const Common::Rect &tileRect = *p->ms->tileRect;
+			const int x1 = tileRect.left + (x % tileRect.width() + tileRect.width()) % tileRect.width();
+			const int y1 = tileRect.top + (y % tileRect.height() + tileRect.height()) % tileRect.height();
+
+			const Graphics::Surface &surface = p->ms->tile->_surface;
+			src = surface.getPixel(x1, y1);
+			if (sizeof(T) > 1 && surface.format.bytesPerPixel == 1) {
+				src = p->d->transformColor(src);
+			} else if (sizeof(T) > 1 && surface.format != p->dst->format) {
+				byte r, g, b;
+				surface.format.colorToRGB(src, r, g, b);
+				src = p->dst->format.RGBToColor(r, g, b);
+			}
 		} else {
 			// Get the pixel that macDrawPixel will give us, but store it to apply the
 			// ink later
@@ -357,8 +580,17 @@ void InkPrimitives<T>::drawPoint(int x, int y, uint32 src, void *data) {
 
 			*dst = tmpDst;
 		}
-	} else if (p->alpha) {
-		// Sprite blend does not respect colourization; defaults to matte ink
+	}
+
+	if (p->alpha) {
+		// Background transparent stays with a blend
+		if (p->ink == kInkTypeBackgndTrans && !p->srfMask && !p->ms && src == (p->inkLimitations ? p->colorWhite : p->backColor))
+			return;
+
+		// Movies with the ink limitations don't have colors with a blend
+		if (p->applyColor && !p->inkLimitations && p->sprite == kBitmapSprite)
+			src = colorize(p, src, *dst);
+
 		byte rSrc, gSrc, bSrc;
 		byte rDst, gDst, bDst;
 
@@ -368,7 +600,7 @@ void InkPrimitives<T>::drawPoint(int x, int y, uint32 src, void *data) {
 		rDst = lerpByte(rSrc, rDst, p->alpha, 255);
 		gDst = lerpByte(gSrc, gDst, p->alpha, 255);
 		bDst = lerpByte(bSrc, bDst, p->alpha, 255);
-		*dst = wm->findBestColor(rDst, gDst, bDst);
+		*dst = p->findColor(rDst, gDst, bDst);
 		return;
 	}
 
@@ -383,20 +615,26 @@ void InkPrimitives<T>::drawPoint(int x, int y, uint32 src, void *data) {
 				// Foreground colour is used, and background colour is ignored.
 				*dst = (src == p->colorBlack) ? p->foreColor : *dst;
 			} else {
-				*dst = (src == p->backColor) ? *dst : src;
+				// The limitations leave the picture as it is
+				if (src != p->backColor)
+					*dst = p->applyColor && !p->inkLimitations && p->sprite == kBitmapSprite ? colorize(p, src, *dst) : src;
 			}
 		}
 		break;
-	case kInkTypeMatte:
-		// fall through
 	case kInkTypeMask:
+		if (sizeof(T) == 1 && p->isMaskColored) {
+			*dst = src ^ p->backColor;
+			break;
+		}
+		// fall through
+	case kInkTypeMatte:
 		// Only unmasked pixels make it here, so copy them straight
 	case kInkTypeBlend:
 		// If there's a blend factor set, it's dealt with in the alpha handling block.
 		// Otherwise, treat it like a Matte image.
 	case kInkTypeCopy: {
 		if (p->applyColor) {
-			*dst = (src == p->colorBlack) ? p->foreColor : ((src == p->colorWhite) ? p->backColor : *dst);
+			*dst = colorize(p, src, *dst);
 		} else {
 			*dst = src;
 		}
@@ -404,13 +642,7 @@ void InkPrimitives<T>::drawPoint(int x, int y, uint32 src, void *data) {
 	}
 	case kInkTypeNotCopy:
 		if (p->applyColor) {
-			if (sizeof(T) == 1) {
-				*dst = (src == p->colorBlack) ? p->backColor : ((src == p->colorWhite) ? p->foreColor : src);
-			} else if (sizeof(T) == 4) {
-				// In 32-bit, apply color mode seems to just return the original src
-				// with no changes. This is different to kInkTypeCopy.
-				*dst = src;
-			}
+			*dst = colorize(p, src, *dst, true);
 		} else {
 			// Find the inverse of the colour and match it back to the palette if required
 			byte rSrc, gSrc, bSrc;
@@ -420,8 +652,13 @@ void InkPrimitives<T>::drawPoint(int x, int y, uint32 src, void *data) {
 		}
 		break;
 	case kInkTypeTransparent:
-		if (p->oneBitImage || p->applyColor) {
+		if (p->ms && !p->ms->tile && p->ms->pd->fillType != 1 && src == p->backColor) {
+			// Patterns leave out their background
+			break;
+		} else if (p->oneBitImage) {
 			*dst = (src == p->colorBlack) ? p->foreColor : *dst;
+		} else if (p->applyColor) {
+			*dst = combineBits(p, src, *dst, p->foreColor);
 		} else {
 			if (sizeof(T) == 1) {
 				// OR dst palette index with src.
@@ -435,15 +672,17 @@ void InkPrimitives<T>::drawPoint(int x, int y, uint32 src, void *data) {
 		}
 		break;
 	case kInkTypeNotTrans:
-		if (p->oneBitImage || p->applyColor) {
+		if (p->oneBitImage) {
 			*dst = (src == p->colorWhite) ? p->foreColor : *dst;
+		} else if (p->applyColor) {
+			*dst = combineBits(p, src, *dst, p->foreColor, true);
 		} else {
 			if (sizeof(T) == 1) {
 				// OR dst palette index with the inverse of src.
 				*dst = *dst | ~src;
 			} else {
-				// In 32-bit mode, this is an AND.
-				*dst = *dst & ~(src & 0xffffff00);
+				// In high color, this is an AND. The alpha channel stays.
+				*dst = *dst & ~(src & p->dst->format.ARGBToColor(0, 0xff, 0xff, 0xff));
 			}
 		}
 		break;
@@ -453,11 +692,7 @@ void InkPrimitives<T>::drawPoint(int x, int y, uint32 src, void *data) {
 			// Originally designed for 1-bit mode so that
 			// black pixels would appear white on a black
 			// background.
-			if (p->oneBitImage || p->ms || p->applyColor) {
-				*dst ^= src;
-			} else {
-				*dst = (src == p->backColor) ? *dst : src;
-			}
+			*dst ^= src;
 		} else {
 			// In 32-bit mode, this is the opposite??
 			*dst ^= ~(src);
@@ -469,12 +704,14 @@ void InkPrimitives<T>::drawPoint(int x, int y, uint32 src, void *data) {
 			*dst ^= ~(src);
 		} else {
 			// In 32-bit mode, this is the opposite??
-			*dst ^= src & 0xffffff00;
+			*dst ^= src & p->dst->format.ARGBToColor(0, 0xff, 0xff, 0xff);
 		}
 		break;
 	case kInkTypeGhost:
-		if (p->oneBitImage || p->applyColor) {
+		if (p->oneBitImage) {
 			*dst = (src == p->colorBlack) ? p->backColor : *dst;
+		} else if (p->applyColor) {
+			*dst = combineBits(p, src, *dst, p->backColor);
 		} else {
 			if (sizeof(T) == 1) {
 				// AND dst palette index with the inverse of src.
@@ -489,8 +726,10 @@ void InkPrimitives<T>::drawPoint(int x, int y, uint32 src, void *data) {
 		}
 		break;
 	case kInkTypeNotGhost:
-		if (p->oneBitImage || p->applyColor) {
+		if (p->oneBitImage) {
 			*dst = (src == p->colorWhite) ? p->backColor : *dst;
+		} else if (p->applyColor) {
+			*dst = combineBits(p, src, *dst, p->backColor, true);
 		} else {
 			if (sizeof(T) == 1) {
 				// AND dst palette index with src.
@@ -512,28 +751,40 @@ void InkPrimitives<T>::drawPoint(int x, int y, uint32 src, void *data) {
 		switch (p->ink) {
 		case kInkTypeAddPin:
 			// Add src to dst, but pinning each channel so it can't go above 0xff.
-			*dst = wm->findBestColor(rDst + MIN(0xff - rDst, (int)rSrc), gDst + MIN(0xff - gDst, (int)gSrc), bDst + MIN(0xff - bDst, (int)bSrc));
+			*dst = p->findColor(rDst + MIN(0xff - rDst, (int)rSrc), gDst + MIN(0xff - gDst, (int)gSrc), bDst + MIN(0xff - bDst, (int)bSrc));
 			break;
 		case kInkTypeAdd:
 			// Add src to dst, allowing each channel to overflow and wrap around.
-			*dst = wm->findBestColor(rDst + rSrc, gDst + gSrc, bDst + bSrc);
+			*dst = p->findColor(add(rDst, rSrc), add(gDst, gSrc), add(bDst, bSrc));
 			break;
 		case kInkTypeSubPin:
 			// Subtract src from dst, but pinning each channel so it can't go below 0x00.
-			*dst = wm->findBestColor(MAX(rDst - rSrc, 1) - 1, MAX(gDst - gSrc, 1) - 1, MAX(bDst - bSrc, 1) - 1);
+			*dst = p->findColor(MAX(rDst - rSrc, 0), MAX(gDst - gSrc, 0), MAX(bDst - bSrc, 0));
 			break;
 		case kInkTypeLight:
 			// Pick the higher of src and dst for each channel, lightening the image.
-			*dst = wm->findBestColor(MAX(rSrc, rDst), MAX(gSrc, gDst), MAX(bSrc, bDst));
+			*dst = p->findColor(MAX(rSrc, rDst), MAX(gSrc, gDst), MAX(bSrc, bDst));
 			break;
 		case kInkTypeSub:
 			// Subtract src from dst, allowing each channel to underflow and wrap around.
-			*dst = wm->findBestColor(rDst - rSrc, gDst - gSrc, bDst - bSrc);
+			*dst = p->findColor(subtract(rDst, rSrc), subtract(gDst, gSrc), subtract(bDst, bSrc));
 			break;
 		case kInkTypeDark:
 			// Pick the lower of src and dst for each channel, darkening the image.
-			*dst = wm->findBestColor(MIN(rSrc, rDst), MIN(gSrc, gDst), MIN(bSrc, bDst));
+			*dst = p->findColor(MIN(rSrc, rDst), MIN(gSrc, gDst), MIN(bSrc, bDst));
 			break;
+		case kInkTypeLighten:
+		case kInkTypeDarken: {
+			// The colors of the sprite change those of src, dst doesn't matter
+			byte *fore = p->tintFore, *back = p->tintBack;
+			if (!p->hasTint) {
+				decomposeColor(wm, p->foreColor, fore[0], fore[1], fore[2]);
+				decomposeColor(wm, p->backColor, back[0], back[1], back[2]);
+				p->hasTint = true;
+			}
+			*dst = p->findColor(tintColor(p->ink, rSrc, fore[0], back[0]), tintColor(p->ink, gSrc, fore[1], back[1]), tintColor(p->ink, bSrc, fore[2], back[2]));
+			break;
+		}
 		default:
 			break;
 		}
@@ -586,15 +837,22 @@ void DirectorPlotData::setApplyColor() {
 	switch (ink) {
 	case kInkTypeMatte:
 	case kInkTypeCopy:
+	case kInkTypeMask:
 	case kInkTypeNotCopy:
 		applyColor = (foreColor != colorBlack) || (backColor != colorWhite);
 		break;
 	case kInkTypeTransparent:
 	case kInkTypeNotTrans:
-	case kInkTypeBackgndTrans:
 	case kInkTypeGhost:
 	case kInkTypeNotGhost:
 		applyColor = !((foreColor == colorBlack) && (backColor == colorWhite));
+		break;
+	case kInkTypeBackgndTrans:
+		// Without a blend, the background color alone is only the transparent one
+		applyColor = foreColor != colorBlack || (alpha && backColor != colorWhite);
+		break;
+	case kInkTypeBlend:
+		applyColor = !inkLimitations && sprite == kBitmapSprite && ((foreColor != colorBlack) || (backColor != colorWhite));
 		break;
 	default:
 		break;
@@ -611,10 +869,10 @@ uint32 DirectorPlotData::preprocessColor(uint32 src) {
 			src = (src == backColor ? foreColor : 0xff);
 			break;
 		case kInkTypeReverse:
-			src = (src == foreColor ? 0 : colorWhite);
+			src = (src == foreColor ? colorBlack : colorWhite);
 			break;
 		case kInkTypeNotReverse:
-			src = (src == backColor ? colorWhite : 0);
+			src = (src == backColor ? colorWhite : colorBlack);
 			break;
 			// looks like this part is wrong, maybe it's very same as reverse?
 			// check warlock/DATA/WARLOCKSHIP/ENG/ABOUT to see more detail.
@@ -638,6 +896,76 @@ uint32 DirectorPlotData::preprocessColor(uint32 src) {
 	return src;
 }
 
+int getMacOvalStart(int width, int height, int y) {
+	// The pixels with their center inside of the oval, or so close that QuickDraw takes them as well.
+	// It has the proportions with 16 bits after the point
+	if (width <= 0)
+		return 0;
+	const int64 ratio = ((int64)height << 16) / width;
+	const int64 dy = 2 * y + 1 - height, limit = ((int64)height * height - dy * dy + 1) * 65536 * 65536;
+	for (int x = 0; x <= width / 2; x++) {
+		const int64 dx = (width - 1 - 2 * x) * ratio;
+		if (dx * dx <= limit)
+			return x;
+	}
+	return width;
+}
+
+// The pixels from left to right - 1 which a line of QuickDraw has in row y
+bool getMacLineSpan(Common::Point from, Common::Point to, int penWidth, int penHeight, int y, int &left, int &right) {
+	if (from.y > to.y)
+		SWAP(from, to);
+	if (penWidth <= 0 || penHeight <= 0 || y < from.y || y >= to.y + penHeight)
+		return false;
+
+	const int minX = MIN(from.x, to.x), maxX = MAX(from.x, to.x) + penWidth;
+	left = minX;
+	right = maxX;
+	if (from.x == to.x || from.y == to.y)
+		return true;
+
+	// Both edges start in the middle of the pixel and move by the slope, with 16 bits after the point
+	const int64 one = 65536;
+	const int64 slope = (to.x - from.x) * one / (to.y - from.y);
+	int64 start = from.x * one + one / 2 + (slope >> 1) + slope * (y - from.y);
+	int64 end = start + penWidth * one;
+	if (slope >= 0) {
+		start -= slope * penHeight;
+		if (slope < one)
+			start += slope;
+		else
+			end -= one;
+	} else {
+		end -= slope * penHeight;
+		if (slope >= -one)
+			end += slope;
+		else
+			start += one;
+	}
+	left = MAX<int>(start >> 16, minX);
+	right = MIN<int>(end >> 16, maxX);
+	return left < right;
+}
+
+// Draws an oval or round rectangle, or its border
+static void drawRound(Graphics::Primitives *primitives, ImageShapeType type, const Common::Rect &rect, int lineSize, bool hasPen, uint32 color, DirectorPlotData *data, int radius = 12) {
+	data->ms->pd->thickness = Common::Point(1, 1);
+	const ShapeMask outer(type, rect.width(), rect.height(), radius, hasPen);
+	const ShapeMask inner(type, lineSize ? rect.width() - lineSize * 2 : 0, rect.height() - lineSize * 2, radius - lineSize);
+	for (int y = 0; y < rect.height(); y++) {
+		int start = -1;
+		for (int x = 0; x <= rect.width(); x++) {
+			const bool isSet = x < rect.width() && outer.contains(x, y) != inner.contains(x - lineSize, y - lineSize);
+			if (isSet && start < 0) {
+				start = x;
+			} else if (!isSet && start >= 0) {
+				primitives->drawHLine(rect.left + start, rect.left + x - 1, rect.top + y, color, data);
+				start = -1;
+			}
+		}
+	}
+}
+
 void DirectorPlotData::inkBlitShape(Common::Rect &srcRect) {
 	if (!ms)
 		return;
@@ -647,96 +975,141 @@ void DirectorPlotData::inkBlitShape(Common::Rect &srcRect) {
 	case kInkTypeNotTrans:
 	case kInkTypeNotReverse:
 	case kInkTypeNotGhost:
-		return;
+		if (d->getVersion() >= 100)
+			return;
+		// VideoWorks uses the pen modes for all inks
+		// fall through
 	case kInkTypeReverse:
-		ms->foreColor = 255;
-		ms->backColor = 0;
+		ms->foreColor = colorBlack;
+		ms->backColor = colorWhite;
 		break;
 	default:
 		break;
 	}
 
-	Common::Point wpos;
-	Movie *movie = g_director->getCurrentMovie();
-
-	if (g_director->_wm->_mode & Graphics::kWMModeNoDesktop)
-		wpos = Common::Point(movie->getCast()->_movieRect.left, movie->getCast()->_movieRect.top);
-	else
-		wpos = movie->getWindow()->getAbsolutePos();
-
+	// Patterns and tiles start at the origin of the stage
 	Common::Rect fillAreaRect((int)srcRect.width(), (int)srcRect.height());
 	fillAreaRect.moveTo(srcRect.left, srcRect.top);
-	Graphics::MacPlotData plotFill(dst, nullptr, &d->getPatterns(), ms->pattern, srcRect.left + wpos.x, srcRect.top + wpos.y, {1, 1}, ms->backColor);
+	Graphics::MacPlotData plotFill(dst, nullptr, &d->getPatterns(), ms->pattern, 0, 0, {1, 1}, ms->backColor);
 
 	uint strokePattern = 1;
 
 	bool outline = (ms->spriteType == kOutlinedRectangleSprite || ms->spriteType == kOutlinedRoundedRectangleSprite
 			|| ms->spriteType == kOutlinedOvalSprite);
 
-	if (outline)
-		strokePattern = ms->pattern;
+	// Since Director 4 outlines have the foreground color, whatever the pattern is
+	if (outline) {
+		if (g_director->getVersion() < 400)
+			strokePattern = ms->pattern;
+		else
+			ms->tile = nullptr;
+	}
 
 	Common::Rect strokeRect(MAX((int)srcRect.width() - ms->lineSize, 0), MAX((int)srcRect.height() - ms->lineSize, 0));
 	strokeRect.moveTo(srcRect.left, srcRect.top);
-	Graphics::MacPlotData plotStroke(dst, nullptr, &d->getPatterns(), strokePattern, strokeRect.left + wpos.x, strokeRect.top + wpos.y, {(int16)ms->lineSize, (int16)ms->lineSize}, ms->backColor);
+	Graphics::MacPlotData plotStroke(dst, nullptr, &d->getPatterns(), strokePattern, 0, 0, {(int16)ms->lineSize, (int16)ms->lineSize}, ms->backColor);
 
 	Graphics::Primitives *primitives = g_director->getInkPrimitives();
 
+	// The border comes first and no pixel is drawn twice, as this would show with inks
+	// like 'reverse'
+	Common::BitArray drawn(destRect.width() * destRect.height());
+	drawnPixels = &drawn;
+
+	Picture *tile = ms->tile;
+	if (!outline)
+		ms->tile = nullptr;	// Only the interior has it
+
+	// Director draws the simplest shapes directly with GDI. In 16 and 32 bits it does so without
+	// a pen, and the color of its brush has only 5 bits.
+	const bool isMac = g_director->getPlatform() == Common::kPlatformMacintosh;
+	const bool isBrushOnly = !isMac && g_director->getVersion() >= 600 && g_director->getVersion() < 1100 && dst->format.bytesPerPixel > 1 && ink == kInkTypeCopy
+			&& !alpha && ms->lineSize <= 0 && ms->pattern == 1 && !tile;
+	uint32 fillColor = ms->foreColor;
+	if (isBrushOnly) {
+		byte r, g, b;
+		dst->format.colorToRGB(fillColor, r, g, b);
+		fillColor = dst->format.RGBToColor((r & 0xf8) | (r >> 5), (g & 0xf8) | (g >> 5), (b & 0xf8) | (b >> 5));
+	}
+
+	// if we have lineSize <= 0, there is no border
+	ms->pd = &plotStroke;
 	switch (ms->spriteType) {
 	case kRectangleSprite:
-		ms->pd = &plotFill;
-		primitives->drawFilledRect1(fillAreaRect, ms->foreColor, this);
-		// fall through
 	case kOutlinedRectangleSprite:
-		// if we have lineSize <= 0, means we are not drawing anything. so we may return directly.
-		if (ms->lineSize <= 0)
-			break;
-		ms->pd = &plotStroke;
-
-		if (!outline)
-			ms->tile = nullptr;
-
-		primitives->drawRect1(strokeRect, ms->foreColor, this);
+		if (ms->lineSize > 0)
+			primitives->drawRect1(strokeRect, ms->foreColor, this);
 		break;
 	case kRoundedRectangleSprite:
-		ms->pd = &plotFill;
-		primitives->drawRoundRect1(fillAreaRect, 12, ms->foreColor, true, this);
-		// fall through
 	case kOutlinedRoundedRectangleSprite:
-		if (ms->lineSize <= 0)
-			break;
-		ms->pd = &plotStroke;
-
-		if (!outline)
-			ms->tile = nullptr;
-
-		primitives->drawRoundRect1(strokeRect, 12, ms->foreColor, false, this);
+		if (ms->lineSize > 0)
+			drawRound(primitives, kImageShapeRoundRect, srcRect, ms->lineSize, true, ms->foreColor, this);
 		break;
 	case kOvalSprite:
-		ms->pd = &plotFill;
-		primitives->drawEllipse(fillAreaRect.left, fillAreaRect.top, fillAreaRect.right, fillAreaRect.bottom, ms->foreColor, true, this);
-		// fall through
 	case kOutlinedOvalSprite:
-		if (ms->lineSize <= 0)
-			break;
-		ms->pd = &plotStroke;
-
-		if (!outline)
-			ms->tile = nullptr;
-
-		primitives->drawEllipse(strokeRect.left, strokeRect.top, strokeRect.right, strokeRect.bottom, ms->foreColor, false, this);
+		if (ms->lineSize > 0)
+			drawRound(primitives, kImageShapeOval, srcRect, ms->lineSize, true, ms->foreColor, this);
 		break;
 	case kLineTopBottomSprite:
-		ms->pd = &plotStroke;
-		primitives->drawLine(strokeRect.left, strokeRect.top, strokeRect.right, strokeRect.bottom, ms->foreColor, this);
+	case kLineBottomTopSprite: {
+		Common::Point from(strokeRect.left, strokeRect.top), to(strokeRect.right, strokeRect.bottom);
+		if (ms->spriteType == kLineBottomTopSprite)
+			SWAP(from.y, to.y);
+		if (isMac && ms->lineSize > 0) {
+			plotStroke.thickness = Common::Point(1, 1);
+			int left, right;
+			for (int y = strokeRect.top; y < strokeRect.bottom + ms->lineSize; y++)
+				if (getMacLineSpan(from, to, ms->lineSize, ms->lineSize, y, left, right))
+					primitives->drawHLine(left, right - 1, y, ms->foreColor, this);
+		} else {
+			primitives->drawLine(from.x, from.y, to.x, to.y, ms->foreColor, this);
+		}
 		break;
-	case kLineBottomTopSprite:
-		ms->pd = &plotStroke;
-		primitives->drawLine(strokeRect.left, strokeRect.bottom, strokeRect.right, strokeRect.top, ms->foreColor, this);
-		break;
+	}
 	default:
 		warning("DirectorPlotData::inkBlitShape: Expected shape type but got type %d", ms->spriteType);
 	}
+
+	ms->tile = tile;
+	ms->pd = &plotFill;
+	switch (ms->spriteType) {
+	case kRectangleSprite:
+		primitives->drawFilledRect1(fillAreaRect, fillColor, this);
+		break;
+	case kRoundedRectangleSprite:
+		if (isMac) {
+			// The interior has smaller corners than the border
+			fillAreaRect.grow(-MAX(ms->lineSize, 0));
+			// and covers it in the corners from Director 4 to 6
+			if (g_director->getVersion() >= 400 && g_director->getVersion() < 700)
+				drawn.clear();
+			drawRound(primitives, kImageShapeRoundRect, fillAreaRect, 0, true, fillColor, this, 8);
+		} else {
+			drawRound(primitives, kImageShapeRoundRect, srcRect, 0, !isBrushOnly, fillColor, this);
+		}
+		break;
+	case kOvalSprite:
+		drawRound(primitives, kImageShapeOval, srcRect, 0, !isBrushOnly, fillColor, this);
+		break;
+	default:
+		break;
+	}
+	drawnPixels = nullptr;
+}
+
+// Mixes the old color with the new one, with the level of the mask for each channel
+uint32 DirectorPlotData::mixColors(uint32 old, uint32 color, const byte *levels) {
+	byte oldRGB[3], rgb[3];
+	if (dst->format.bytesPerPixel == 1) {
+		d->_wm->getPaletteEntry(old, oldRGB[0], oldRGB[1], oldRGB[2]);
+		d->_wm->getPaletteEntry(color, rgb[0], rgb[1], rgb[2]);
+	} else {
+		dst->format.colorToRGB(old, oldRGB[0], oldRGB[1], oldRGB[2]);
+		dst->format.colorToRGB(color, rgb[0], rgb[1], rgb[2]);
+	}
+	for (int i = 0; i < 3; i++)
+		rgb[i] = levels[i] ? (oldRGB[i] * (255 - levels[i]) + rgb[i] * levels[i]) >> 8 : oldRGB[i];
+	return findColor(rgb[0], rgb[1], rgb[2]);
 }
 
 void DirectorPlotData::inkBlitSurface(Common::Rect &srcRect, const Graphics::Surface *mask) {
@@ -762,9 +1135,11 @@ void DirectorPlotData::inkBlitSurface(Common::Rect &srcRect, const Graphics::Sur
 			destRect.height()
 		);
 		offsetRect.clip(srfClip);
+		if (offsetRect.isEmpty())	// The blitter cannot stretch nothing
+			return;
 		switch (ink) {
 		case kInkTypeCopy:
-			if (!mask) {
+			if (!mask && !srfMask) {
 				dst->blitFrom(*srf, offsetRect, destRect);
 				return;
 			}
@@ -779,6 +1154,10 @@ void DirectorPlotData::inkBlitSurface(Common::Rect &srcRect, const Graphics::Sur
 	// the job of BitmapCastMember::createWidget.
 
 	Graphics::Primitives *primitives = g_director->getInkPrimitives();
+	// Director 4 and 5 for Windows combine the pixels under a mask with the background color
+	isMaskColored = mask && ink == kInkTypeMask && d->getPlatform() == Common::kPlatformWindows && d->getVersion() < 600;
+
+	const bool hasLevels = mask && (ink == kInkTypeMask || isMaskAlpha);
 
 	srcPoint.y = abs(srcRect.top - destRect.top);
 	for (int i = 0; i < destRect.height(); i++, srcPoint.y++) {
@@ -802,17 +1181,27 @@ void DirectorPlotData::inkBlitSurface(Common::Rect &srcRect, const Graphics::Sur
 			if (srfMask && (srcPoint.x >= srfMask->w))
 				continue;
 
-			if (!(mask || srfMask) || (msk && (*msk++))) {
-				if (d->_wm->_pixelformat.bytesPerPixel == 1) {
-					primitives->drawPoint(destRect.left + j, destRect.top + i,
-										preprocessColor(*((byte *)srf->getBasePtr(srcPoint.x, srcPoint.y))), this);
-				} else if (d->_wm->_pixelformat.bytesPerPixel == 2) {
-					primitives->drawPoint(destRect.left + j, destRect.top + i,
-										preprocessColor(*((uint16 *)srf->getBasePtr(srcPoint.x, srcPoint.y))), this);
-				} else {
-					primitives->drawPoint(destRect.left + j, destRect.top + i,
-										preprocessColor(*((uint32 *)srf->getBasePtr(srcPoint.x, srcPoint.y))), this);
-				}
+			byte levels[3] = { 255, 255, 255 };
+			if (hasLevels) {
+				if (srcPoint.x >= mask->w || srcPoint.y >= mask->h)
+					continue;
+				const uint32 level = mask->getPixel(srcPoint.x, srcPoint.y);
+				if (mask->format.bytesPerPixel == 1)
+					levels[0] = levels[1] = levels[2] = level;
+				else
+					mask->format.colorToRGB(level, levels[0], levels[1], levels[2]);
+				if (!levels[0] && !levels[1] && !levels[2])
+					continue;
+			}
+			const bool isOpaque = levels[0] == 255 && levels[1] == 255 && levels[2] == 255;
+			const Common::Point dstPoint(destRect.left + j, destRect.top + i);
+			const uint32 old = isOpaque ? 0 : dst->getPixel(dstPoint.x, dstPoint.y);
+
+			if (!(mask || srfMask) || hasLevels || (msk && (*msk++))) {
+				primitives->drawPoint(dstPoint.x, dstPoint.y, preprocessColor(srf->getPixel(srcPoint.x, srcPoint.y)), this);
+
+				if (!isOpaque)
+					dst->setPixel(dstPoint.x, dstPoint.y, mixColors(old, dst->getPixel(dstPoint.x, dstPoint.y), levels));
 			}
 		}
 	}

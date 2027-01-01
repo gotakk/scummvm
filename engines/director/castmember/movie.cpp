@@ -61,6 +61,11 @@ MovieCastMember::MovieCastMember(Cast *cast, uint16 castId, MovieCastMember &sou
 	_loaded = false;
 }
 
+void MovieCastMember::writeCastData(Common::SeekableWriteStream *writeStream) {
+	_flags = _enableScripts ? _flags | 0x10 : _flags & ~0x10;
+	FilmLoopCastMember::writeCastData(writeStream);
+}
+
 MovieCastMember::~MovieCastMember() {
 	delete _linkedMovie;
 	delete _embeddedLingoState;
@@ -234,34 +239,26 @@ void MovieCastMember::routeInputEvent(LEvent event, Common::Point hostPos, const
 bool MovieCastMember::hasField(int field) {
 	switch (field) {
 	case kTheCenter:
-	case kTheIdleHandlerPeriod:
-	case kThePaletteMapping:
-	case kTheScoreSelection:
 	case kTheScriptsEnabled:
 	case kTheSound:
-	case kTheUpdateLock:
 		return true;
 	default:
 		break;
 	}
-	return CastMember::hasField(field);
+	return FilmLoopCastMember::hasField(field);
 }
 
 Datum MovieCastMember::getField(int field) {
 	Datum d;
 
 	switch (field) {
+	case kTheLoaded:
+	case kTheMediaReady:
+		// A new one without a file
+		d = isWithoutFile() ? Datum(0) : FilmLoopCastMember::getField(field);
+		break;
 	case kTheCenter:
 		d = Datum((int)_center);
-		break;
-	case kTheIdleHandlerPeriod:
-		warning("STUB: MovieCastMember::getField(): idleHandlerPeriod not implemented");
-		break;
-	case kThePaletteMapping:
-		warning("STUB: MovieCastMember::getField(): paletteMapping not implemented");
-		break;
-	case kTheScoreSelection:
-		warning("STUB: MovieCastMember::getField(): scoreSelection not implemented");
 		break;
 	case kTheScriptsEnabled:
 		d = Datum(_enableScripts);
@@ -269,11 +266,8 @@ Datum MovieCastMember::getField(int field) {
 	case kTheSound:
 		d = Datum(_enableSound);
 		break;
-	case kTheUpdateLock:
-		warning("STUB: MovieCastMember::getField(): updateLock not implemented");
-		break;
 	default:
-		d = CastMember::getField(field);
+		d = FilmLoopCastMember::getField(field);
 		break;
 	}
 
@@ -285,29 +279,17 @@ void MovieCastMember::setField(int field, const Datum &d) {
 	case kTheCenter:
 		_center = (bool)d.asInt();
 		return;
-	case kTheIdleHandlerPeriod:
-		warning("STUB: MovieCastMember::setField(): idleHandlerPeriod not implemented");
-		return;
-	case kThePaletteMapping:
-		warning("STUB: MovieCastMember::setField(): paletteMapping not implemented");
-		return;
-	case kTheScoreSelection:
-		warning("STUB: MovieCastMember::setField(): scoreSelection not implemented");
-		return;
 	case kTheScriptsEnabled:
 		_enableScripts = (bool)d.asInt();
 		return;
 	case kTheSound:
 		_enableSound = (bool)d.asInt();
 		return;
-	case kTheUpdateLock:
-		warning("STUB: MovieCastMember::setField(): updateLock not implemented");
-		return;
 	default:
 		break;
 	}
 
-	CastMember::setField(field, d);
+	FilmLoopCastMember::setField(field, d);
 }
 
 Common::String MovieCastMember::formatInfo() {

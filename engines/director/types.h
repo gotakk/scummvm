@@ -22,6 +22,13 @@
 #ifndef DIRECTOR_TYPES_H
 #define DIRECTOR_TYPES_H
 
+#include "common/scummsys.h"	// For config.h
+
+// Shockwave 3D needs a renderer. The same condition is in module.mk
+#if defined(USE_TINYGL) || defined(USE_OPENGL_GAME)
+#define USE_DIRECTOR_3D
+#endif
+
 namespace Director {
 
 #define CONTINUATION (0xAC)
@@ -37,10 +44,15 @@ enum {
 
 #define kQuirksCacheArchive "quirks"
 #define kSavedFilesArchive "saved"
+#define kSavedPaths ".paths"	// The name of a saved game, see FileIO
 
 enum MovieFlag {
 	kMovieFlagRemapPalettesWhenNeeded =  (1 << 6),
-	kMovieFlagAllowOutdatedLingo	= (1 << 8)
+	kMovieFlagAllowOutdatedLingo	= (1 << 8),
+	kMovieFlagUpdateMovieEnabled	= (1 << 9),
+	kMovieFlagPreLoadEventAbort		= (1 << 10),
+	kMovieFlagScriptsChanged		= (1 << 11), // Up to D6, scripts are compiled when the movie is played
+	kMovieFlagExecutionStyle10		= (1 << 16)
 };
 
 enum CastType {
@@ -98,7 +110,7 @@ enum ScriptFlag {
 	kScriptFlagUnkB			= (1 << 0xb),
 	kScriptFlagUnkC			= (1 << 0xc),
 	kScriptFlagUnkD			= (1 << 0xd),
-	kScriptFlagUnkE			= (1 << 0xe),
+	kScriptFlagJavaScript	= (1 << 0xe),
 	kScriptFlagUnkF			= (1 << 0xf)
 };
 
@@ -110,7 +122,8 @@ enum ObjectType {
 	kXtraObj = 1 << 3,
 	kAllObj = kFactoryObj | kXObj | kScriptObj | kXtraObj,
 	kWindowObj = 1 << 4,
-	kCastMemberObj = 1 << 5
+	kCastMemberObj = 1 << 5,
+	kValueObj = 1 << 6		// Behaves like a built-in type, e.g. vector()
 };
 
 enum ShapeType {
@@ -123,7 +136,8 @@ enum ShapeType {
 enum TextType {
 	kTextTypeAdjustToFit,
 	kTextTypeScrolling,
-	kTextTypeFixed
+	kTextTypeFixed,
+	kTextTypeLimit
 };
 
 enum TextAlignType {
@@ -192,7 +206,9 @@ enum InkType {
 	kInkTypeBackgndTrans,
 	kInkTypeLight,
 	kInkTypeSub,
-	kInkTypeDark
+	kInkTypeDark,
+	kInkTypeLighten,
+	kInkTypeDarken
 };
 
 // ID matches up to the fake cast member ID used by EventScript
@@ -419,6 +435,37 @@ enum LPPFlag {
 	kLPPSimple = 1 << 0,
 	kLPPForceD2 = 1 << 1,
 	kLPPTrimGarbage = 1 << 2,
+	kLPPNeedOperands = 1 << 3,	// With kLPPTrimGarbage: "18 -" is an error, not 18
+};
+
+// How bitmaps are compressed in a movie for the web, since Director 8
+enum ImageCompression {
+	kImageCompressionMovie = 251,	// As the movie says
+	kImageCompressionJpeg = 253,
+	kImageCompressionStandard = 254
+};
+
+// How movies of Director 10 and later want their window
+enum WindowFlag {
+	kWindowFlagResizable = 1 << 1,
+	kWindowFlagDocking = 1 << 2,
+	kWindowFlagCloseBox = 1 << 3,
+	kWindowFlagMaximizeBox = 1 << 4,
+	kWindowFlagMinimizeBox = 1 << 5,
+	kWindowFlagTitlebar = 1 << 6,
+	kWindowFlagShadow = 1 << 8,
+	kWindowFlagLiveResize = 1 << 9,
+	kWindowFlagSideTitlebar = 1 << 10,
+	kWindowFlagMetal = 1 << 11,
+	kWindowFlagSystemTrayIcon = 1 << 12,
+
+	kWindowFlagsDefault = kWindowFlagResizable | kWindowFlagCloseBox | kWindowFlagMaximizeBox | kWindowFlagTitlebar
+};
+
+enum WindowTemplateType {
+	kWindowTemplateDocument = 1,
+	kWindowTemplateTool = 2,
+	kWindowTemplateDialog = 4
 };
 
 struct CastMemberID {

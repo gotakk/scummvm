@@ -19,10 +19,29 @@
  *
  */
 
+#include "common/system.h"
 #include "hollywood/runaway/runaway2/engine.h"
 
 namespace Hollywood {
 namespace Runaway2 {
+
+class Scene5050 final : public RunawayScene {
+public:
+	uint backgroundChunk(const RunawayEngine &vm) const override;
+	void init(RunawayEngine &vm, bool restore) const override;
+	void enter(RunawayEngine &vm, uint entry) const override;
+	void update(RunawayEngine &vm, uint elapsed) const override;
+	void setupActor(const RunawayEngine &vm, RunawayActor::RenderParams &params, byte light) const override;
+	void draw(RunawayEngine &vm) const override;
+	void animationCues(RunawayEngine &vm, uint first, uint last) const override;
+	int actorHeight(const RunawayEngine &vm, Common::Point p) const override;
+	bool canWalkToZone(const RunawayEngine &vm, byte zone) const override;
+	Common::U32String hotspotName(const RunawayEngine &vm, byte id) const override;
+	byte resolveHotspot(const RunawayEngine &vm, byte id) const override;
+	bool canSkipExit(const RunawayEngine &vm, byte id) const override;
+	const char *actionCaption(const RunawayEngine &vm, byte id, bool use) const override;
+	bool performAction(RunawayEngine &vm, uint action) const override;
+};
 
 namespace {
 
@@ -42,31 +61,31 @@ const Hotspot kHotspots[] = {
 };
 
 const ItemAction kItems[] = {
-	{kDemonDog, 2, 325, nullptr},
-	{kNail, 6, 323, nullptr},
-	{kPaperweight, 6, 324, nullptr},
-	{kLetterOpener, 6, 323, nullptr},
-	{kBoard, 6, 324, nullptr},
-	{kNail, 7, 323, nullptr},
-	{kPaperweight, 7, 324, nullptr},
-	{kLetterOpener, 7, 323, nullptr},
-	{kBoard, 7, 324, nullptr},
-	{kNail, 8, 323, nullptr},
-	{kPaperweight, 8, 324, nullptr},
-	{kLetterOpener, 8, 323, nullptr},
-	{kBoard, 8, 324, nullptr},
-	{kNail, 9, 323, nullptr},
-	{kPaperweight, 9, 324, nullptr},
-	{kLetterOpener, 9, 323, nullptr},
-	{kBoard, 9, 324, nullptr},
-	{kNail, 10, 323, nullptr},
-	{kPaperweight, 10, 324, nullptr},
-	{kLetterOpener, 10, 323, nullptr},
-	{kBoard, 10, 324, nullptr},
-	{kNail, 11, 323, nullptr},
-	{kPaperweight, 11, 324, nullptr},
-	{kLetterOpener, 11, 323, nullptr},
-	{kBoard, 11, 324, nullptr}
+	{kDemonDog, 2, 325, "MAKE DEMON DOG SWALLOW HIS BLOODY TREASURE"},
+	{kNail, 6, 323, "TEAR THE PORTRAIT"},
+	{kPaperweight, 6, 324, "DESTROY THE PORTRAIT BY HITTING IT WITH #"},
+	{kLetterOpener, 6, 323, "TEAR THE PORTRAIT"},
+	{kBoard, 6, 324, "DESTROY THE PORTRAIT BY HITTING IT WITH #"},
+	{kNail, 7, 323, "TEAR THE PORTRAIT"},
+	{kPaperweight, 7, 324, "DESTROY THE PORTRAIT BY HITTING IT WITH #"},
+	{kLetterOpener, 7, 323, "TEAR THE PORTRAIT"},
+	{kBoard, 7, 324, "DESTROY THE PORTRAIT BY HITTING IT WITH #"},
+	{kNail, 8, 323, "TEAR THE PORTRAIT"},
+	{kPaperweight, 8, 324, "DESTROY THE PORTRAIT BY HITTING IT WITH #"},
+	{kLetterOpener, 8, 323, "TEAR THE PORTRAIT"},
+	{kBoard, 8, 324, "DESTROY THE PORTRAIT BY HITTING IT WITH #"},
+	{kNail, 9, 323, "TEAR THE PORTRAIT"},
+	{kPaperweight, 9, 324, "DESTROY THE PORTRAIT BY HITTING IT WITH #"},
+	{kLetterOpener, 9, 323, "TEAR THE PORTRAIT"},
+	{kBoard, 9, 324, "DESTROY THE PORTRAIT BY HITTING IT WITH #"},
+	{kNail, 10, 323, "TEAR THE PORTRAIT"},
+	{kPaperweight, 10, 324, "DESTROY THE PORTRAIT BY HITTING IT WITH #"},
+	{kLetterOpener, 10, 323, "TEAR THE PORTRAIT"},
+	{kBoard, 10, 324, "DESTROY THE PORTRAIT BY HITTING IT WITH #"},
+	{kNail, 11, 323, "TEAR THE PORTRAIT"},
+	{kPaperweight, 11, 324, "DESTROY THE PORTRAIT BY HITTING IT WITH #"},
+	{kLetterOpener, 11, 323, "TEAR THE PORTRAIT"},
+	{kBoard, 11, 324, "DESTROY THE PORTRAIT BY HITTING IT WITH #"}
 };
 
 void stairs(RunawayEngine &vm, bool left) {
@@ -154,9 +173,12 @@ void loot(RunawayEngine &vm) {
 				vm.delay(cue.duration);
 		}
 		vm.say(4, 12);
+		vm.fadeRoom(4500, false);
 		vm.changeFlag(kLootedHold);
 		vm.changeFlag(kGallery);
 		vm.background(12);
+		vm.animate(25, 10, 10, true);
+		vm.fadeRoom(500, true);
 		vm.animate(25, 10, 24, true);
 		vm.say(4, 13);
 		vm.animate(25, 25, 30);
@@ -166,7 +188,148 @@ void loot(RunawayEngine &vm) {
 	}
 }
 
-bool performAction(RunawayEngine &vm, uint action) {
+} // End of anonymous namespace
+
+static const SceneGraphic kGraphics[] = {
+	{4, RoomGraphic::kMask}, {5, RoomGraphic::kPackedAnimation}, {6, RoomGraphic::kPackedAnimation},
+	{7, RoomGraphic::kMask}, {8, RoomGraphic::kPackedAnimation}, {9, RoomGraphic::kPackedAnimation},
+	{10, RoomGraphic::kPackedAnimation}, {11, RoomGraphic::kPackedAnimation}, {13, RoomGraphic::kMask},
+	{14, RoomGraphic::kPackedAnimation}, {15, RoomGraphic::kPackedAnimation}, {16, RoomGraphic::kPatch},
+	{17, RoomGraphic::kMask}, {24, RoomGraphic::kPackedAnimation}, {25, RoomGraphic::kPackedAnimation}
+};
+
+static const Scene5050 kTreasureScene;
+
+const Room kScene5050 = {
+	kTreasure, 1024, 600, 26, {0, 0, 0, 0},
+	kHotspots, ARRAYSIZE(kHotspots), kItems, ARRAYSIZE(kItems), nullptr, 0,
+	nullptr, 0,
+	kGraphics, ARRAYSIZE(kGraphics), 101, 80, kTreasureScene
+};
+
+uint Scene5050::backgroundChunk(const RunawayEngine &vm) const {
+	return vm.flag(kLootedHold) ? 12 : 0;
+}
+
+void Scene5050::init(RunawayEngine &vm, bool restore) const {
+	if (!restore)
+		vm.setFlag(kGallery);
+}
+
+void Scene5050::enter(RunawayEngine &vm, uint) const {
+	vm._position = Common::Point(712, 216);
+	vm._facing = 4;
+	if (!vm.flag(kVisitedHold)) {
+		vm.approach(663, 186, 4);
+		vm.say(0);
+		vm.setFlag(kVisitedHold);
+	} else {
+		vm.approach(689, 202, 4);
+	}
+}
+
+void Scene5050::update(RunawayEngine &vm, uint elapsed) const {
+	if (vm._roomTime % 1000 >= elapsed)
+		return;
+	if (!vm.randomVariant(5))
+		vm._treasureName = vm.randomVariant(8);
+}
+
+void Scene5050::setupActor(const RunawayEngine &, RunawayActor::RenderParams &params, byte light) const {
+	if (light)
+		memset(params.light, 75, 3);
+}
+
+void Scene5050::draw(RunawayEngine &vm) const {
+	if (vm._backgroundChunk >= 18)
+		return;
+	const uint anim = vm._animation ? vm._animation : vm._heldAnimation;
+	const bool roomAnimation = anim && anim != RunawayEngine::kReachAnimation;
+	if (anim == 25) {
+		const uint frame = vm._animation ? vm._animationFrame : vm._heldFrame;
+		const uint mouth = vm._speechIndex < 0 ? 0 : vm._audio.mouth(vm._system->getMillis() - vm._speechStart);
+		vm.drawGraphic(25, frame);
+		vm.drawGraphic(24, frame > 24 ? frame : 10 + mouth);
+	} else if (anim || vm.flag(kLootedHold) || vm._position.y < 397) {
+		vm.drawActor();
+	}
+	// The stair animations already include the gallery railings.
+	if (!roomAnimation && vm._position.x > 470)
+		vm.drawGraphic(4);
+	if (!roomAnimation && vm._position.y < 397)
+		vm.drawGraphic(7);
+	if (!vm.flag(kLootedHold))
+		vm.drawGraphic(13);
+	else if (!vm.has(kFunnel))
+		vm.drawGraphic(16);
+	if (!roomAnimation && vm.walkZone(vm._position) == 8)
+		vm.drawGraphic(17);
+}
+
+void Scene5050::animationCues(RunawayEngine &vm, uint first, uint last) const {
+	static const FootstepCue steps[] = {
+		{5, 14, -1, 0, {5, 10, 15}},
+		{6, 14, -1, 0, {5, 9, 13, 17, 21, 25, 29, 32, 36, 41, 45, 49, 53, 57, 61, 65, 68}},
+		{8, 14, -1, 0, {5, 9, 13, 17, 21, 25, 29, 32, 36, 41, 45, 49, 53, 57, 61, 65, 68, 72}},
+		{9, 14, -1, 0, {5, 10, 15}},
+		{11, 14, -1, 0, {5, 9, 13, 17, 21, 25, 29, 32, 36, 41, 45, 49, 53, 57, 61, 65, 68}},
+		{14, 14, -1, 0, {5, 9, 13, 17, 21, 25, 29, 32, 36, 41, 45, 49, 53, 57, 61, 65, 68}},
+		{15, 14, -1, 0, {5, 9, 13}}
+	};
+	vm.playFootstepCues(steps, ARRAYSIZE(steps), first, last);
+}
+
+int Scene5050::actorHeight(const RunawayEngine &vm, Common::Point p) const {
+	return vm.flag(kGallery) ? 138 - (CLIP<int>(p.y, 186, 210) - 186) * 26 / 24 : 138;
+}
+
+bool Scene5050::canWalkToZone(const RunawayEngine &vm, byte zone) const {
+	if (vm.flag(kGallery))
+		return zone == 1;
+	return zone == 9 || (vm.flag(kLootedHold) && (zone == 4 || zone == 6 || zone == 7));
+}
+
+Common::U32String Scene5050::hotspotName(const RunawayEngine &vm, byte id) const {
+	if (id == 2) {
+		static const char *const names[] = {
+			"INCALCULABLE RICHES", "RESULTS OF LONG CAREER OF PLUNDERING AND PILLAGING",
+			"TREASURE OF TREASURES", "GUINNESS WORLD RECORD FOR LARGEST TREASURE EVER",
+			"TOTALLY AWESOME BOOTY", "GOLDEN ENVY OF THE SEVEN SEAS", "MALANTUNEZ'S PENSION PLAN", "HUGE TREASURE"
+		};
+		return vm._strings.translate(names[vm._treasureName]);
+	}
+	if (id == 3 && vm.flag(kSawFunnel)) return vm._strings.translate("FUNNEL");
+	if (id >= 6 && id <= 11 && (vm.flag(kPortraits) & (1 << (id - 6)))) {
+		static const char *const portraits[] = {
+			"PORTRAIT OF THE NAKAYAMA ROGUE", "PORTRAIT OF THE DRAGON QUEENS",
+			"PORTRAIT OF THE INFAMOUS BARON VON KORDSMEIER", "PORTRAIT OF ALPHALPHUS PRIMUS",
+			"PORTRAIT OF SMOKEY R. PLANTENBERG", "PORTRAIT OF ANDREA SPYDER"
+		};
+		return vm._strings.translate(portraits[id - 6]);
+	}
+	return RunawayScene::hotspotName(vm, id);
+}
+
+byte Scene5050::resolveHotspot(const RunawayEngine &vm, byte id) const {
+	if (!vm.flag(kGallery) && (id == 1 || (id >= 6 && id <= 11))) return 0;
+	if (id == 12 || id == 13) return vm.flag(kLootedHold) ? id - 8 : 2;
+	if (id == 2 && vm.flag(kLootedHold)) return 0;
+	if (id == 3 && !vm.flag(kLootedHold)) return 2;
+	if (id == 3 && vm.flag(kGallery)) return 0;
+	if (id == 3 && vm.has(kFunnel)) return 0;
+	return RunawayScene::resolveHotspot(vm, id);
+}
+
+bool Scene5050::canSkipExit(const RunawayEngine &, byte id) const {
+	return id == 1 || id == 4 || id == 5;
+}
+
+const char *Scene5050::actionCaption(const RunawayEngine &vm, byte id, bool use) const {
+	if ((id == 4 || id == 5) && use && !vm.flag(kGallery)) return "GO UP THE STAIRS";
+	return nullptr;
+}
+
+bool Scene5050::performAction(RunawayEngine &vm, uint action) const {
 	switch (action) {
 	case 301: vm.say(1); break;
 	case 302: vm.goTo(5033); break;
@@ -213,51 +376,6 @@ bool performAction(RunawayEngine &vm, uint action) {
 	default: return false;
 	}
 	return true;
-}
-
-} // End of anonymous namespace
-
-const Room kScene5050 = {
-	kTreasure, 1024, 600, 26, {0, 0, 0, 0},
-	kHotspots, ARRAYSIZE(kHotspots), kItems, ARRAYSIZE(kItems), nullptr, 0,
-	nullptr, 0, performAction
-};
-
-void RunawayEngine::enterTreasure() {
-	_position = Common::Point(712, 216);
-	_facing = 4;
-	if (!flag(kVisitedHold)) {
-		approach(663, 186, 4);
-		say(0);
-		setFlag(kVisitedHold);
-	} else {
-		approach(689, 202, 4);
-	}
-}
-
-void RunawayEngine::drawTreasure() {
-	if (_backgroundChunk >= 18)
-		return;
-	const uint anim = _animation ? _animation : _heldAnimation;
-	const bool roomAnimation = anim && anim != kReachAnimation;
-	if (anim == 25) {
-		const uint frame = _animation ? _animationFrame : _heldFrame;
-		drawGraphic(25, frame);
-		drawGraphic(24, frame > 24 ? frame : 10);
-	} else if (anim || flag(kLootedHold) || _position.y < 397) {
-		drawActor();
-	}
-	// The stair animations already include the gallery railings.
-	if (!roomAnimation && _position.x > 470)
-		drawGraphic(4);
-	if (!roomAnimation && _position.y < 397)
-		drawGraphic(7);
-	if (!flag(kLootedHold))
-		drawGraphic(13);
-	else if (!has(kFunnel))
-		drawGraphic(16);
-	if (!roomAnimation && walkZone(_position) == 8)
-		drawGraphic(17);
 }
 
 } // End of namespace Runaway2

@@ -39,10 +39,29 @@ class MacWindowManager;
 namespace Director {
 
 class Channel;
+class ColorObject;
 class MacArchive;
+class Overview;
+struct OverviewChart;
+struct AcceleratorOptions;
+struct OverviewClip;
+struct OverviewIcon;
 class Window;
 struct MacShape;
 struct LingoState;
+
+/** DISSOLVE of a later VideoWorks player */
+struct DissolveVW {
+	bool isRandom = false;	///< Pixel by pixel, otherwise with patterns
+	int rate = 1;			///< The delay after each pixel, or how many patterns come before the end
+	int amount = 100;		///< Percentage of the pixels which come one by one
+};
+
+// Which transition Xtra a cast member uses and the data it keeps there
+struct TransitionXtra {
+	Common::String symbol;	///< Empty for the transitions of Director
+	Common::Array<byte> data;
+};
 
 struct TransParams {
 	TransitionType type;
@@ -53,6 +72,8 @@ struct TransParams {
 
 	int steps;
 	int stepDuration;
+	int stepTicks = -1;		// VideoWorks: from one step to the next, in place of the duration
+	int blinds = 12;
 
 	int xStepSize;
 	int yStepSize;
@@ -66,6 +87,8 @@ struct TransParams {
 	const byte *targetPal;
 	uint16 targetPalLength;
 	byte tempPal[768];
+
+	TransitionXtra xtra;
 
 	TransParams() : tempPal() {
 		type = kTransNone;
@@ -108,32 +131,45 @@ public:
 	Window(int id, bool scrollable, bool resizable, bool editable, Graphics::MacWindowManager *wm, DirectorEngine *vm, bool isStage);
 	~Window();
 
-	bool render(bool forceRedraw = false, Graphics::ManagedSurface *blitTo = nullptr);
-	void renderChannel(Channel *channel, const Common::Rect &rect, Graphics::ManagedSurface *blitTo = nullptr, bool invert = false);
+	bool render(bool forceRedraw = false, Graphics::ManagedSurface *blitTo = nullptr, CastMember *onlyMember = nullptr);
+	void drawMember(CastMember *member);
+	bool canDrawMember(CastMember *member);
+	void redrawMember(CastMember *member);
+	Common::Array<Channel *> getStageChannels() const;
+	void drawStage(Graphics::ManagedSurface *blitTo, const Common::Rect &rect);
+	void renderChannel(Channel *channel, const Common::Rect &rect, Graphics::ManagedSurface *blitTo = nullptr, bool invert = false, bool erase = false);
 	void invertChannel(Channel *channel, const Common::Rect &destRect);
 
 	bool needsAppliedColor(DirectorPlotData *pd);
 	void setStageColor(uint32 stageColor, bool forceReset = false);
 	uint32 getStageColor() { return _stageColor; }
+	void setBgColor(const ColorObject &color);
 
 	void reset();
 
 	// transitions.cpp
 	void exitTransition(TransParams &t, Graphics::ManagedSurface *nextFrame, Common::Rect clipRect);
 	void stepTransition(TransParams &t, int step);
-	void playTransition(uint frame, RenderMode mode, uint16 transDuration, uint8 transArea, uint8 transChunkSize, TransitionType transType, CastMemberID paletteId);
+	void playTransition(uint frame, RenderMode mode, uint16 transDuration, uint8 transArea, uint8 transChunkSize, TransitionType transType, CastMemberID paletteId, int stepTicks = -1, int blinds = 12, const TransitionXtra *xtra = nullptr);
+	bool playDissolvesVW(RenderMode mode);
+	void dissolveVW(const DissolveVW &dissolve, const Common::Rect &r, const Graphics::ManagedSurface &nextFrame);
 	void initTransParams(TransParams &t, Common::Rect &clipRect);
 	void dissolveTrans(TransParams &t, Common::Rect &clipRect, Graphics::ManagedSurface *tmpSurface);
 	void dissolvePatternsTrans(TransParams &t, Common::Rect &clipRect, Graphics::ManagedSurface *tmpSurface);
 	void transMultiPass(TransParams &t, Common::Rect &clipRect, Graphics::ManagedSurface *tmpSurface);
+	void transXtra(TransParams &t, const Common::Rect &clipRect, const Graphics::ManagedSurface &currentFrame, Graphics::ManagedSurface *nextFrame);
 	void transZoom(TransParams &t, Common::Rect &clipRect, Graphics::ManagedSurface *currentFrame, Graphics::ManagedSurface *nextFrame);
 
 	// window.cpp
 	Common::Point getMousePos();
+	Common::Point toMoviePos(const Common::Point &pos) const;
 
 	DirectorEngine *getVM() const { return _vm; }
 	Graphics::MacWindow *getMacWindow() const { return _window; }
 	Movie *getCurrentMovie() const { return _currentMovie; }
+	int getIdleHandlerPeriod() const;
+	void setIdleHandlerPeriod(int period);
+	bool isIdleDue();	// Starts the next period if it is
 	// Temporarily retarget the current movie when stepping an embedded movie
 	// so getCurrentMovie()-based context (go, globals, events) points at it.
 	void setCurrentMovie(Movie *movie) { _currentMovie = movie; }
@@ -152,7 +188,7 @@ public:
 
 	void ensureMovieIsLoaded();
 
-	void setWindowType(int type) { _windowType = type; updateBorderType(); }
+	void setWindowType(int type);
 	int getWindowType() const { return _windowType; }
 	void setTitleVisible(bool titleVisible);
 	Graphics::ManagedSurface *getSurface();
@@ -165,17 +201,36 @@ public:
 	Common::Point getAbsolutePos();
 	void setTitle(const Common::String &title);
 	void move(int x, int y);
+	void moveInner(const Common::Point &pos);
 
 	Datum getStageRect();
 	void setStageRect(Datum datum);
+	Common::Rect getDrawRect() const;
+	void setDrawRect(const Common::Rect &rect);
 	void setModal(bool modal);
+	void setMinimized(bool minimized);
+	bool isMinimized() const { return _minimized; }
+	void setMaximized(bool maximized);
+	bool isShown() const;	// Also when it is minimized
 	bool getModal() { return _isModal; };
 	void setFileName(Common::String filename);
 	Common::String getFileName() { return _fileName.toString(g_director->_dirSeparator); }
 
 	void updateBorderType();
+	void reopenWithNewBorder();
+	int getWindowsBorderType() const;
+	Common::HashMap<Common::String, bool, Common::IgnoreCase_Hash, Common::IgnoreCase_EqualTo> _changedOptions;
+	bool _hasMovieOptions = false;	// A movie has already set them
+	bool _takesOptions = true;	// The next movie sets them
+	Common::String _title;	// Also when the window does not show it
+	DatumHash _options;	// D10+, the titlebarOptions, appearanceOptions and others by name
+	void initOptions();
+	void takeOptions(Movie *movie);
+	void setOption(const Common::String &name, const Datum &value);
+	bool getOption(const char *name) const { return _options.getValOrDefault(name).asInt() != 0; }
 
 	bool step();
+	uint32 getIdleTime() const;
 	bool loadNextMovie();
 	void loadNewSharedCast(Cast *previousSharedCast);
 
@@ -223,6 +278,27 @@ public:
 	void loadINIStream();
 	void loadXtrasFromPath();
 	void loadStartMovieXLibs();
+	void loadBuiltInXLibs();
+
+	// overview.cpp
+	bool startOverview(const Common::Path &path);
+	bool playOverviewColumn();
+	bool endOverviewMovie(Movie *movie);
+	bool hasOverviewSound(Movie *movie) const;
+	bool isOverviewColumnOver() const;
+	void skipOverviewColumn() { _overviewIsSkipped = true; }
+	void playAccelerator(const Common::Path &path, const AcceleratorOptions &options);
+	void startOverviewClips();
+	void stepOverviewClips();
+	void clearOverviewClips();
+	bool loadOverviewChart(const OverviewIcon &icon, bool isFirst);
+	void stepOverviewCharts();
+	bool isPlayingOverview() const { return !_overviews.empty(); }
+	const Common::Array<Overview *> &getOverviews() const { return _overviews; }
+	bool isOverviewChartWaiting() const;
+	void drawOverviewLayers(Graphics::ManagedSurface *blitTo);
+	void drawFieldFramesVW(Graphics::ManagedSurface *blitTo);
+	bool loadOverviewDocument(const OverviewIcon &icon, const Common::Path &path);
 
 	// lingo/lingo-object.cpp
 	Common::String asString() override;
@@ -240,17 +316,27 @@ public:
 	Graphics::MacWindowManager *_wm;
 
 	TransParams *_puppetTransition;
+	Common::HashMap<int, DissolveVW> _dissolvesVW;	///< By channel, 0 is the whole Stage
 
 	MovieReference _nextMovie;
 	Common::List<MovieReference> _movieStack;
+	Common::String _startMovieVW;		// VideoWorks returns to it if no movie was called
+	Common::Array<Overview *> _overviews;	// The last one is playing, nested in those before
 	bool _newMovieStarted;
+	int _idleHandlerPeriod = -1;	// In ticks, -1 if no script has set it
+	uint32 _idleHandlerNextTime = 0;
 	bool _newMovieFirstDraw;
 	bool _skipFrameAdvance;
 	bool _resetScreen;
 	bool _playbackPaused;
+	bool _isPlayingAccelerator = false;
+	bool _acceleratorTakesKeys = false;		// Until Command-period
+	Datum _timeoutList;		// Of all movies which play in the window
 
 private:
 	uint32 _stageColor;
+	bool _isStageColorRGB = false;
+	byte _stageColorRGB[3] = {};	// As it was given to Lingo
 
 	DirectorEngine *_vm;
 	DirectorSound *_soundManager;
@@ -258,19 +344,41 @@ private:
 	Common::Array<LingoState *> _frozenLingoStates;
 	LingoState *_lingoPlayState;
 	bool _isStage;
+	bool _minimized = false;
 	Movie *_currentMovie;
 	Common::String _currentPath;
 	Common::StringArray _movieQueue;
+	int _overviewRepeats = 0;
+	bool _overviewMovieIsOver = false;
+	bool _overviewUsesTimer = false;		// The movie on the stage
+	bool _overviewIsStarting = false;
+	bool _overviewIsSkipped = false;		// By a click nothing else uses
+	Common::Array<OverviewClip *> _overviewClips;
+	Graphics::ManagedSurface *_overviewDocument = nullptr;	// Below all sprites
+	Common::Point _overviewDocumentPos;
+	Common::Array<OverviewChart *> _overviewCharts;
+	Common::Rect _overviewTransitionRect;	// For a new line of a chart
+	bool _overviewHasSound = false;		// Only this movie has sound, or none if it is nullptr
+	Movie *_overviewSoundMovie = nullptr;
+	Common::Point _overviewSound;			// Menu and number in it, if no movie before it has sound
+	uint32 _overviewStartTime = 0;
+	uint _overviewSeconds = 0;		// Set by a timer for all columns after it
 	int16 _startFrame;
 
 	int _windowType;
 	bool _isModal;
+	Common::Rect _drawRect;	// Where the movie is drawn in the window, empty for its natural place
+	Graphics::ManagedSurface *_movieSurface;	// The unscaled movie, if it has a _drawRect
 	Common::String _sharedCastFilenameHint;
 	Common::String _soundsFilenameHint;
 
 private:
 	static void drawChannelBox(Director::Movie *currentMovie, Graphics::ManagedSurface *blitTo, int selectedChannel);
 	void drawFrameCounter(Graphics::ManagedSurface *blitTo);
+	bool hasSizeBox() const;
+	bool isResizable() const;
+	bool isMacDirector7() const;	// Some details of its windows are its own
+	void drawSizeBox();
 
 
 };

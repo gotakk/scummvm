@@ -34,14 +34,18 @@ void RunawayAudio::roomSound() {
 	case kJungle: case kQuicksand:
 		selectMusic(0, 5, false, 1000);
 		background = 30;
+		level = 128;
 		break;
 	case kCockpit: case kPlane:
 		selectMusic(6, 1, false, _entry == 1103 ? 0 : 1000, _entry == 1101 ? UINT32_MAX : 0);
 		background = 30;
+		level = 77;
 		break;
 	case kBridge:
 		selectMusic(7, 1, false, 1000);
-		background = 31;
+		background = 30;
+		secondary = 31;
+		level = secondLevel = 128;
 		break;
 
 	case kHighway: case kMilitaryCamp:
@@ -225,6 +229,30 @@ void RunawayAudio::roomSound() {
 		ambience(2, -1, 0);
 }
 
+void RunawayAudio::updateChapterOneMovie(uint movie, uint frame) {
+	if (movie == 10) {
+		// Lower the jungle sounds in five steps as the camera enters the plane.
+		if (!frame)
+			ambience(0, 30, 204);
+		if (frame >= 620 && frame <= 716 && (frame - 620) % 24 == 0) {
+			static const byte levels[] = {179, 153, 128, 102, 77};
+			_ambience[0].channel.setVolume(levels[(frame - 620) / 24]);
+		}
+		if (frame && frame % 6 == 0)
+			update(250);
+	} else if (movie == 8) {
+		// At 24 fps the ambience fades over half a second and the score over two.
+		if (frame <= 12) {
+			for (Ambience &ambient : _ambience)
+				ambient.channel.setVolume(128 * (12 - frame) / 12);
+		}
+		if (frame == 800)
+			selectMusic(-1, 0, false, 2000);
+		if (frame > 800 && frame <= 848)
+			updateMusic(frame * 1000 / 24 - (frame - 1) * 1000 / 24);
+	}
+}
+
 void RunawayAudio::updateTraffic(uint index, uint frame) {
 	Effect &vehicle = _traffic[index];
 	if (frame == 1) {
@@ -304,7 +332,7 @@ void RunawayAudio::playBackgroundSpeech(uint index) {
 		return;
 	}
 	if (_room->id == kHummers || _room->id == kSeaLock)
-		loadLipSync(index);
+		loadBackgroundLipSync(index);
 	_backgroundSpeech.volume = 0;
 	const bool quiet = _room->id == kCrypt || _room->id == kBalcony || _room->id == kSeaLock;
 	play("DATAAA.000", index, Audio::Mixer::kSpeechSoundType, _backgroundSpeech.channel, quiet ? 153 : 255);
@@ -513,12 +541,15 @@ uint32 RunawayAudio::playSpeech(uint index) {
 		if (!_room || _room->id != voice.room)
 			continue;
 		const uint32 row = voice.room * 1000 + voice.row * 100;
-		const uint32 line = _ids[index] / 10;
+		const uint32 line = lineId(index) / 10;
 		if (line >= row + voice.first && line <= row + voice.last)
 			return playAt(_speech, "DATAAA.000", index, voice.x, voice.y, voice.z, 255, Audio::Mixer::kSpeechSoundType);
 	}
-	_speech.volume = 0;
-	return play("DATAAA.000", index, Audio::Mixer::kSpeechSoundType, _speech.channel, Audio::Mixer::kMaxChannelVolume);
+	return RunawaySoundBank::playSpeech(index);
+}
+
+void RunawayAudio::playInventoryEffect(uint index, byte volume) {
+	play(Common::String::format("RESOURCE.S%02u", _chapter).c_str(), index, Audio::Mixer::kSFXSoundType, _interface, volume);
 }
 
 uint32 RunawayAudio::playEffect(uint index) {
@@ -568,13 +599,15 @@ uint32 RunawayAudio::playEffect(uint index) {
 	static const Source jungle[] = {
 		{22, 22, 520, 200, 400, 10}, {40, 40, 520, 200, 400, 100}, {41, 41, 520, 0, 400, 100},
 		{42, 42, 960, 0, 400, 100}, {43, 43, 1370, 0, 400, 50}, {44, 44, 0, 0, 885, 100},
-		{46, 46, 520, 200, 400, 100}, {51, 51, 512, 800, 400, 100}, {52, 53, 512, 0, 400, 100},
-		{54, 54, 250, 0, 400, 100}, {56, 57, 512, 100, 100, 100}, {58, 59, 512, 0, 400, 100},
-		{60, 60, 250, 0, 400, 100}, {61, 63, 230, 0, 400, 100}, {81, 81, 630, 0, 400, 100},
-		{82, 82, 630, 0, 400, 30}, {83, 83, 630, 0, 400, 50}, {90, 90, 350, 0, 800, 100},
-		{91, 92, 460, 912, 0, 100}, {93, 93, 160, 0, 200, 100}, {94, 94, 670, 0, 800, 100},
+		{46, 46, 520, 200, 400, 100}, {50, 51, 512, 800, 400, 100}, {52, 53, 512, 0, 400, 100},
+		{54, 55, 250, 0, 400, 100}, {56, 57, 512, 0, 400, 100}, {58, 59, 512, 100, 100, 100},
+		{60, 60, 250, 0, 400, 100}, {61, 63, 230, 0, 400, 100}, {70, 70, 906, 0, 400, 80},
+		{81, 81, 630, 0, 400, 100}, {82, 82, 630, 0, 400, 30}, {83, 83, 630, 0, 400, 50},
+		{90, 90, 350, 0, 800, 100},
+		{91, 91, 280, 0, 800, 100}, {92, 92, 280, 0, 800, 80}, {93, 93, 160, 0, 200, 100},
+		{94, 94, 670, 0, 800, 100},
 		{95, 95, 670, 0, 600, 100}, {96, 97, 317, 0, 400, 100}, {98, 99, 550, -400, 600, 100},
-		{100, 101, 280, 0, 800, 100}
+		{100, 101, 280, 0, 800, 50}
 	};
 	static const Source temple[] = {
 		{25, 25, 640, 10, 570, 100}, {30, 30, 909, 0, 828, 100}, {31, 32, 617, 20, 830, 100},
@@ -621,7 +654,7 @@ uint32 RunawayAudio::playEffect(uint index) {
 		{84, 87, 1222, 200, 470, 100}, {88, 89, 1002, 200, 470, 100}, {91, 91, 590, 200, 511, 80},
 		{92, 92, 159, 100, 255, 100}, {93, 93, 100, 100, 102, 80}, {94, 94, 1402, 200, 470, 100},
 		{95, 95, 414, 200, 292, 80}, {96, 96, 740, 200, 363, 100}, {99, 99, 100, 200, 292, 100},
-		{100, 100, 512, 0, 0, 40}, {101, 101, 200, -400, 800, 100}, {102, 102, 1240, 200, 363, 100}, {118, 118, 512, 0, 1024, 100},
+		{101, 101, 200, -400, 800, 100}, {102, 102, 1240, 200, 363, 100}, {118, 118, 512, 0, 1024, 100},
 		{120, 121, 1000, 0, 600, 100}, {122, 123, 1500, 0, 600, 100}, {129, 129, 800, 100, 360, 20},
 		{132, 132, 500, 200, 471, 60}, {133, 133, 374, 200, 360, 60}, {134, 134, 374, 200, 360, 40},
 		{135, 137, 1000, 100, 500, 80}, {139, 139, 662, 200, 471, 60}, {144, 144, 1210, 100, 442, 50},
@@ -654,8 +687,16 @@ uint32 RunawayAudio::playEffect(uint index) {
 		{alaska, ARRAYSIZE(alaska)}, {yacht, ARRAYSIZE(yacht)}, {pirates, ARRAYSIZE(pirates)}
 	};
 
+	if (_room->id == kTowerRoof && (index == 62 || index == 64))
+		return playAt(index, 400, 0, 400, index == 62 ? 179 : 255);
 	if (_room->id == kTank && index == 61)
 		return playAt(index, _listener.x, _listener.y, 0, 230);
+	if (_room->id == kLaunch && (index == 97 || index == 98 || index == 100)) {
+		// The close-up replaces the first loop with a one-shot on the same channel.
+		Ambience &launch = _ambience[2];
+		launch.sample = index;
+		return play("RESOURCE.S05", index, Audio::Mixer::kSFXSoundType, launch.channel, index == 100 ? 102 : 204, index != 98);
+	}
 	if (_room->id == kBeachBar && index == 213)
 		return playAt(index, 718, 0, 542, 255);
 	if (_room->id == kPhotoStand && index >= 150 && index <= 152)

@@ -37,7 +37,7 @@ static const ADGameDescription gameDescriptions[] = {
 			"data.adb", "3b2d85f16e24ac81c4ede7a1da55f786", 2169482),
 		Common::EN_USA,
 		Common::kPlatformWindows,
-		ADGF_DROPPLATFORM | ADGF_UNSTABLE,
+		ADGF_DROPPLATFORM | ADGF_TESTING,
 		GUIO1(GUIO_NONE)},
 	{
 		"black-mirror",
@@ -47,7 +47,7 @@ static const ADGameDescription gameDescriptions[] = {
 			"data.adb", "e383a1bb8f415d94ae84076fd1c8a8bf", 2130335),
 		Common::CS_CZE,
 		Common::kPlatformWindows,
-		ADGF_DROPPLATFORM | AGDS_2299 | ADGF_UNSTABLE,
+		ADGF_DROPPLATFORM | AGDS_2299 | ADGF_TESTING,
 		GUIO1(GUIO_NONE)},
 	{
 		"black-mirror",
@@ -57,7 +57,7 @@ static const ADGameDescription gameDescriptions[] = {
 			"data.adb", "3214d9a1c07df367903e74dc12165d3e", 2181787),
 		Common::DE_DEU,
 		Common::kPlatformWindows,
-		ADGF_DROPPLATFORM | AGDS_2299 | ADGF_UNSTABLE,
+		ADGF_DROPPLATFORM | AGDS_2299 | ADGF_TESTING,
 		GUIO1(GUIO_NONE)},
 	{
 		"black-mirror",
@@ -67,7 +67,7 @@ static const ADGameDescription gameDescriptions[] = {
 			"data.adb", "467e6ea3b22e06d879d77d6b9c609ef6", 2180501),
 		Common::ES_ESP,
 		Common::kPlatformWindows,
-		ADGF_DROPPLATFORM | AGDS_2299 | ADGF_UNSTABLE,
+		ADGF_DROPPLATFORM | AGDS_2299 | ADGF_TESTING,
 		GUIO1(GUIO_NONE)},
 	{
 		"black-mirror",
@@ -77,7 +77,7 @@ static const ADGameDescription gameDescriptions[] = {
 			"data.adb", "cffd38b88a245765987f9ff5cce3c5c9", 2184448),
 		Common::FR_FRA,
 		Common::kPlatformWindows,
-		ADGF_DROPPLATFORM | AGDS_2299 | ADGF_UNSTABLE,
+		ADGF_DROPPLATFORM | AGDS_2299 | ADGF_TESTING,
 		GUIO1(GUIO_NONE)},
 	{
 		"black-mirror",
@@ -87,7 +87,7 @@ static const ADGameDescription gameDescriptions[] = {
 			"data.adb", "fa24ab2fe18621d73a45af53e36c78f0", 2178282),
 		Common::IT_ITA,
 		Common::kPlatformWindows,
-		ADGF_DROPPLATFORM | AGDS_2299 | ADGF_UNSTABLE,
+		ADGF_DROPPLATFORM | AGDS_2299 | ADGF_TESTING,
 		GUIO1(GUIO_NONE)},
 	{
 		"black-mirror",
@@ -133,29 +133,32 @@ static const ADGameDescription gameDescriptions[] = {
 		 "data.adb", "56680d118afddf9477c57e508d118dc8", 114764),
 	 Common::EN_ANY,
 	 Common::kPlatformWindows,
-	 ADGF_DROPPLATFORM | ADGF_DEMO | ADGF_UNSTABLE,
+	 ADGF_DROPPLATFORM | ADGF_DEMO | ADGF_TESTING,
 	 GUIO1(GUIO_NONE)},
 
 	// NiBiRu
 	{
 		"nibiru",
-		0,
-		AD_ENTRY2s(
+		"American CD Release - Not implemented yet",
+		AD_ENTRY3s(
 			"gfx1.grp", "40a7a88f77c35305b6aba0329ed8a9ac", 381768750,
-			"data.adb", "40a7a88f77c35305b6aba0329ed8a9ac", 1391440),
-		Common::EN_USA,
+			"models.adb", "fc3c9c305d5dc9d818ccbdcf2761a530", 210721109,
+			"data.adb", "d197051d8b1c727dc8e11d6ab6564644", 1416308),
+		Common::EN_ANY,
 		Common::kPlatformWindows,
-		ADGF_DROPPLATFORM | AGDS_2511 | ADGF_UNSTABLE,
+		ADGF_DROPPLATFORM | ADGF_CD | AGDS_2511 | ADGF_UNSUPPORTED,
 		GUIO1(GUIO_NONE)},
-	{"nibiru",
-	 0,
-	 AD_ENTRY2s(
-		 "gfx1.grp", "c8e711bc01b16cd82849cbd996d02642", 381768360,
-		 "data.adb", "40a7a88f77c35305b6aba0329ed8a9ac", 1391440),
-	 Common::RU_RUS,
-	 Common::kPlatformWindows,
-	 ADGF_DROPPLATFORM | AGDS_2511 | ADGF_UNSTABLE,
-	 GUIO1(GUIO_NONE)},
+	{
+		"nibiru",
+		"Russian CD Release by Novy Disk - Not implemented yet",
+		AD_ENTRY3s(
+			"gfx1.grp", "c8e711bc01b16cd82849cbd996d02642", 381768360,
+			"models.adb", "fc3c9c305d5dc9d818ccbdcf2761a530", 210721109,
+			"data.adb", "1f3ef373846e55d0d5df8a1936850011", 1391440),
+		Common::RU_RUS,
+		Common::kPlatformWindows,
+		ADGF_DROPPLATFORM | ADGF_CD | AGDS_2511 | ADGF_UNSUPPORTED,
+		GUIO1(GUIO_NONE)},
 
 	AD_TABLE_END_MARKER};
 

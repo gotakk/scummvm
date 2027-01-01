@@ -19,10 +19,28 @@
  *
  */
 
-#include "hollywood/runaway/runaway2/engine.h"
+#include "hollywood/runaway/runaway2/cutscene.h"
 
 namespace Hollywood {
 namespace Runaway2 {
+
+class Scene1090 final : public RunawayScene {
+public:
+	void init(RunawayEngine &vm, bool restore) const override { advanceBridge(vm, true); }
+	void enter(RunawayEngine &vm, uint entry) const override;
+	void advance(RunawayEngine &vm) const override { advanceBridge(vm, false); }
+	void setupActor(const RunawayEngine &vm, RunawayActor::RenderParams &params, byte light) const override;
+	int speechPose(uint animation, uint frame) const override;
+	void draw(RunawayEngine &vm) const override;
+	void animationCues(RunawayEngine &vm, uint first, uint last) const override;
+	int actorHeight(const RunawayEngine &vm, Common::Point p) const override { return 270; }
+	void adjustApproach(const RunawayEngine &vm, byte id, uint action, HotspotApproach &walk) const override;
+	bool canSkipExit(const RunawayEngine &vm, byte id) const override { return id == 4; }
+	bool performAction(RunawayEngine &vm, uint action) const override;
+
+private:
+	static void advanceBridge(RunawayEngine &vm, bool entering);
+};
 
 namespace {
 
@@ -31,14 +49,14 @@ const Hotspot kHotspots[] = {
 	{"SIGN", {936, 383}, {1110, 160}, 301, 302, 1, 0, 1, 2, "REMOVE #"},
 	{"END OF THE BRIDGE", {}, {1600, 220}, 303, 304, -1, -1, 1, 4, "CROSS BRIDGE"},
 	{"BRIDGE", {906, 390}, {1600, 220}, 305, 304, 0, 0, 1, 4, "CROSS #"},
-	{"JUNGLE", {20, 480}, {0, 390}, 306, 307, 0, 1, 4, 4, "RETURN TO THE JUNGLE"},
+	{"JUNGLE", {20, 480}, {0, 390}, 306, 307, 0, 3, 4, 4, "RETURN TO THE JUNGLE"},
 	{"GORGE", {953, 408}, {1250, 600}, 308, 309, 1, 1, 1, 4, "GO DOWN TO THE #"}
 };
 
 const ItemAction kItems[] = {
-	{kLicense, 2, 1, nullptr},
+	{kLicense, 2, 1, "THROW # AT THE OTHER @"},
 	{kMonkey, 4, 69, nullptr},
-	{kSlingshot, 2, 310, nullptr},
+	{kSlingshot, 2, 310, "USE THE # TO SHOOT AT THE OTHER @"},
 	{kSpray, 3, 312, nullptr},
 	{kSnowshoes, 3, 313, "CROSS THE @ WITH THE # ON"},
 	{kBinoculars, 2, 314, "LOOK AT @ WITH THE #"},
@@ -47,11 +65,97 @@ const ItemAction kItems[] = {
 
 void readSign(RunawayEngine &vm) {
 	vm.movie(9);
+	vm.setPosition(936, 383, 5);
 	vm.say(1, vm.flag(kReadSign) ? 2 : 1);
 	vm.setFlag(kReadSign);
 }
 
-bool performAction(RunawayEngine &vm, uint action) {
+void lookIntoGorge(RunawayEngine &vm, uint row, uint variant) {
+	vm.animate(16, 0, 11);
+	vm.delay(360);
+	vm.animate(16, 12, 17);
+	vm.delay(300);
+	vm.animate(16, 18, 23);
+	vm.say(row, variant);
+	vm.animate(16, 34, 40);
+}
+
+} // End of anonymous namespace
+
+static const SceneGraphic kGraphics[] = {
+	{4, RoomGraphic::kMask}, {5, RoomGraphic::kPatch}, {6, RoomGraphic::kAnimation}, {8, RoomGraphic::kAnimation},
+	{10, RoomGraphic::kAnimation}, {12, RoomGraphic::kAnimation}, {14, RoomGraphic::kAnimation},
+	{20, RoomGraphic::kPatch}
+};
+
+static const Scene1090 kBridgeScene;
+
+const Room kScene1090 = {
+	kBridge, 1648, 600, 23, {100, 0, 624, 0},
+	kHotspots, ARRAYSIZE(kHotspots), kItems, ARRAYSIZE(kItems), nullptr, 0,
+	nullptr, 0,
+	kGraphics, ARRAYSIZE(kGraphics), 101, 80, kBridgeScene
+};
+
+void Scene1090::enter(RunawayEngine &vm, uint) const {
+	vm._position = Common::Point(35, 430);
+	vm._facing = 5;
+	if (!vm.flag(kEnteredBridge))
+		vm.say(0);
+	vm.approach(200, 430, 3);
+	if (!vm.flag(kEnteredBridge)) {
+		vm.say(0, 1);
+		vm.approach(953, 408, 3);
+		lookIntoGorge(vm, 0, 2);
+		vm.approach(953, 408, 4);
+		vm.say(0, 3);
+		vm.setFlag(kEnteredBridge);
+	}
+}
+
+void Scene1090::setupActor(const RunawayEngine &, RunawayActor::RenderParams &params, byte light) const {
+	if (light)
+		memset(params.light, 90, 3);
+}
+
+int Scene1090::speechPose(uint animation, uint frame) const {
+	if (animation == 16 && frame == 23)
+		return frame;
+	return -1;
+}
+
+void Scene1090::draw(RunawayEngine &vm) const {
+	if (vm._animation == 20 || vm._heldAnimation == 20) {
+		vm._screen.fillRect(Common::Rect(0, kRunawayViewportTop, kRunawayScreenWidth, kRunawayViewportTop + kRunawayViewportHeight), 0);
+		vm.drawGraphic(20, 0, vm._camera.x, vm._camera.y);
+		return;
+	}
+	for (int i = ARRAYSIZE(vm._bridgeFrames) - 1; i >= 0; --i)
+		vm.drawGraphic(8 + 2 * i, vm._bridgeFrames[i]);
+	const uint tick = vm._roomTime / 80 % 95;
+	vm.drawGraphic(6, tick <= 48 ? tick : 95 - tick);
+	vm.drawActor();
+	vm.drawGraphic(4);
+	vm.drawGraphic(5, 0, 50 - vm._camera.x / 2);
+}
+
+void Scene1090::animationCues(RunawayEngine &vm, uint first, uint last) const {
+	static const FootstepCue steps[] = {
+		{16, 1, -1, 0, {4, 38}},
+		{18, 1, -1, 0, {147, 155}},
+		{18, 4, -1, 0, {167, 189, 213}}
+	};
+	vm.playFootstepCues(steps, ARRAYSIZE(steps), first, last);
+}
+
+void Scene1090::adjustApproach(const RunawayEngine &, byte id, uint action, HotspotApproach &walk) const {
+	if (action == 314)
+		walk.mode = -1;
+	if (id == 5)
+		walk.facing = 3;
+}
+
+bool Scene1090::performAction(RunawayEngine &vm, uint action) const {
 	switch (action) {
 	case 301:
 		readSign(vm);
@@ -82,9 +186,7 @@ bool performAction(RunawayEngine &vm, uint action) {
 		break;
 	case 308:
 	case 309:
-		vm.animate(16, 0, 20);
-		vm.say(action == 308 ? 7 : 8, vm.randomVariant(2));
-		vm.animate(16, 21, 40);
+		lookIntoGorge(vm, action == 308 ? 7 : 8, vm.randomVariant(2));
 		break;
 	case 310:
 	case 311:
@@ -93,26 +195,32 @@ bool performAction(RunawayEngine &vm, uint action) {
 		break;
 	case 313:
 		vm.say(12, vm.flag(kReadBeforeShoes) ? 6 : 7);
+		vm.delay(200);
 		vm.say(12);
-		vm.approach(906, 390, 1);
+		if (vm.position().x < 906)
+			vm.approach(906, 390, 1);
 		vm.say(12, 1);
-		vm.approach(200, 420, 5);
+		vm.lockCamera(true);
+		vm.approach(200, 420, 0xff, false);
 		vm.say(12, 2);
+		vm.animate(20, 0, 0, true);
 		vm.say(12, 3);
+		vm.setPosition(200, 420, 5);
 		vm.say(12, 4);
 		vm.approach(906, 390, 1);
 		vm.say(12, 5);
 		vm.effect(70);
 		vm.animate(18, 0, 213);
+		vm.queueTake(kSnowshoes);
 		vm.movie(8);
 		vm.goTo(9030);
 		break;
 	case 314:
 		vm.say(13);
 		vm.approach(906, 390, 1);
-		vm.animate(21, 0, 22);
+		vm.animate(21, 0, 25);
 		vm.movie(12);
-		vm.animate(21, 23, 43);
+		vm.animate(21, 26, 43);
 		vm.say(13, 1 + vm.randomVariant(2));
 		break;
 	default:
@@ -121,42 +229,30 @@ bool performAction(RunawayEngine &vm, uint action) {
 	return true;
 }
 
-} // End of anonymous namespace
-
-const Room kScene1090 = {
-	kBridge, 1648, 600, 23, {100, 0, 624, 0},
-	kHotspots, ARRAYSIZE(kHotspots), kItems, ARRAYSIZE(kItems), nullptr, 0,
-	nullptr, 0, performAction
-};
-
-void RunawayEngine::enterBridge() {
-	_position = Common::Point(35, 430);
-	_facing = 1;
-	if (!flag(kEnteredBridge))
-		say(0);
-	approach(200, 430, 3);
-	if (!flag(kEnteredBridge)) {
-		say(0, 1);
-		approach(953, 408, 3);
-		animate(16, 0, 20);
-		say(0, 2);
-		animate(16, 21, 40);
-		say(0, 3);
-		setFlag(kEnteredBridge);
+void Scene1090::advanceBridge(RunawayEngine &vm, bool entering) {
+	static const uint chances[] = {180, 240, 100, 160};
+	for (uint i = 0; i < ARRAYSIZE(vm._bridgeFrames); ++i) {
+		uint &frame = vm._bridgeFrames[i];
+		const uint count = vm._graphics[8 + 2 * i].frameCount();
+		if (count < 2)
+			frame = 0;
+		else if (entering)
+			frame = vm.randomVariant(chances[i]) ? 0 : vm.randomVariant(count - 1);
+		else if (frame || !vm.randomVariant(chances[i]))
+			frame = (frame + 1) % count;
 	}
 }
 
-void RunawayEngine::drawBridge() {
-	const uint tick = _roomTime / 80;
-	drawGraphic(14, tick);
-	drawGraphic(12, tick);
-	drawGraphic(10, tick);
-	drawGraphic(8, tick);
-	drawGraphic(6, tick);
-	drawActor();
-	drawGraphic(4);
-	drawGraphic(5, 0, 50 - _camera.x / 2);
+#ifdef USE_BINK
+bool RunawayEngine::Cutscene::bridgeSign() {
+	_scene = kBridge;
+	// Hold the close-up while Brian reads the sign, then pull back.
+	if (!openMovie("A09.001") || !play(10, 10))
+		return false;
+	say(100);
+	return play(10, 165);
 }
+#endif
 
 } // End of namespace Runaway2
 } // End of namespace Hollywood
