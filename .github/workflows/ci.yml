@@ -14,7 +14,7 @@ jobs:
             arch: x64
             triplet: x64-windows
             buildArtifacts: 'true'
-            configFlags: --disable-all-engines --enable-engine=scumm --disable-discord --disable-faad --disable-fluidsynth --disable-gif --disable-libcurl --disable-mad --disable-mikmod --disable-mpeg2 --disable-ogg --disable-openmpt --disable-sdlnet --disable-theoradec --disable-vorbis --disable-vpx
+            configFlags: --disable-all-engines --enable-engine=scumm --disable-discord --disable-faad --disable-fluidsynth --disable-gif --disable-libcurl --disable-mad --disable-mikmod --disable-mpeg2 --disable-ogg --disable-openmpt --disable-sdlnet --disable-theoradec --disable-vorbis --disable-vpx --enable-engine=he --enable-engine=scumm-7-8
     env:
       CONFIGURATION: Release
       PLATFORM: ${{ matrix.platform }}
